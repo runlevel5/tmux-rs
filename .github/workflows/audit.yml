@@ -1,0 +1,26 @@
+# Checks dependencies against the RustSec advisory database.
+# Runs on a schedule as well, because new advisories appear without any change to this repo.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * 1" # Mondays 03:00 UTC
+  workflow_dispatch:
+name: audit
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      # vulnerabilities fail by default; also fail on unsound and yanked crates.
+      # unmaintained crates (currently: paste, RUSTSEC-2024-0436) are reported as warnings only.
+      - run: cargo audit --deny unsound --deny yanked
