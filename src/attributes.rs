@@ -21,7 +21,7 @@ pub fn attributes_tostring(attr: grid_attr) -> Cow<'static, str> {
         return Cow::Borrowed("none");
     }
 
-    Cow::Owned(format!(
+    let mut out = format!(
         "{}{}{}{}{}{}{}{}{}{}{}{}{}{}",
         if attr.intersects(grid_attr::GRID_ATTR_CHARSET) { "acs," } else { "" },
         if attr.intersects(grid_attr::GRID_ATTR_BRIGHT) { "bright," } else { "" },
@@ -37,7 +37,10 @@ pub fn attributes_tostring(attr: grid_attr) -> Cow<'static, str> {
         if attr.intersects(grid_attr::GRID_ATTR_UNDERSCORE_4) { "dotted-underscore," } else { "" },
         if attr.intersects(grid_attr::GRID_ATTR_UNDERSCORE_5) { "dashed-underscore," } else { "" },
         if attr.intersects(grid_attr::GRID_ATTR_OVERLINE) { "overline," } else { "" },
-    ))
+    );
+    // every name is written with a trailing comma; drop the last one
+    out.pop();
+    Cow::Owned(out)
 }
 
 pub fn attributes_fromstring(str: &str) -> Result<grid_attr, ()> {
@@ -88,4 +91,20 @@ pub fn attributes_fromstring(str: &str) -> Result<grid_attr, ()> {
     }
 
     Ok(attr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // <https://github.com/richardscollin/tmux-rs/issues/141>
+    #[test]
+    fn test_attributes_tostring_no_trailing_comma() {
+        assert_eq!(attributes_tostring(grid_attr::empty()), "none");
+        assert_eq!(attributes_tostring(grid_attr::GRID_ATTR_CHARSET), "acs");
+        assert_eq!(
+            attributes_tostring(grid_attr::GRID_ATTR_BRIGHT | grid_attr::GRID_ATTR_OVERLINE),
+            "bright,overline"
+        );
+    }
 }
