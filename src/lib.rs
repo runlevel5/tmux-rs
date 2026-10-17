@@ -2853,3 +2853,25 @@ impl Reverseable for cmp::Ordering {
         if reversed { self.reverse() } else { self }
     }
 }
+
+#[cfg(test)]
+mod test_support {
+    /// Multi-byte handling goes through `mbtowc`/`wcwidth`, which need a UTF-8 `LC_CTYPE`
+    /// (the real binary sets one at startup).
+    ///
+    /// Every test that touches multi-byte text must call this first: it sets the locale once
+    /// for the whole test process and later callers wait for that to finish, so no test is in
+    /// libc's locale-dependent code while the locale is being changed.
+    ///
+    /// Returns false if the host has no UTF-8 locale; multi-byte assertions should be skipped.
+    pub fn utf8_locale() -> bool {
+        static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *AVAILABLE.get_or_init(|| {
+            [c"C.UTF-8", c"en_US.UTF-8", c"UTF-8"]
+                .iter()
+                .any(|name| unsafe {
+                    !::libc::setlocale(::libc::LC_CTYPE, name.as_ptr()).is_null()
+                })
+        })
+    }
+}

@@ -491,6 +491,7 @@ pub unsafe fn utf8_strvis(
                 src = src.add(1);
                 while src < end && more == utf8_state::UTF8_MORE {
                     more = utf8_append(&raw mut ud, *src);
+                    src = src.add(1);
                 }
                 if more == utf8_state::UTF8_DONE {
                     // UTF-8 character finished.
@@ -535,6 +536,7 @@ pub unsafe fn utf8_strvis_(dst: &mut Vec<u8>, mut src: *const u8, len: usize, fl
                 src = src.add(1);
                 while src < end && more == utf8_state::UTF8_MORE {
                     more = utf8_append(&raw mut ud, *src);
+                    src = src.add(1);
                 }
                 if more == utf8_state::UTF8_DONE {
                     // UTF-8 character finished.
@@ -825,13 +827,10 @@ pub unsafe fn utf8_rpadcstr(s: *const u8, width: u32) -> *mut u8 {
 
         let slen = strlen(s);
         let out: *mut u8 = xmalloc(slen + 1 + (width - n) as usize).as_ptr().cast();
-        let mut i = 0;
-        while i < width {
-            *out.add(i as usize) = b' ';
-            i += 1;
-        }
-        memcpy(out.add(i as usize).cast(), s.cast(), slen);
-        *out.add(i as usize + slen) = b'\0';
+        let pad = (width - n) as usize;
+        out.write_bytes(b' ', pad);
+        memcpy(out.add(pad).cast(), s.cast(), slen);
+        *out.add(pad + slen) = b'\0';
         out
     }
 }
@@ -862,5 +861,79 @@ pub unsafe fn utf8_cstrhas(s: *const u8, ud: *const utf8_data) -> bool {
         free_(copy);
 
         found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::test_support::utf8_locale;
+
+    unsafe fn take(ptr: *mut u8) -> Vec<u8> {
+        unsafe {
+            let v = std::ffi::CStr::from_ptr(ptr.cast()).to_bytes().to_vec();
+            crate::free_(ptr);
+            v
+        }
+    }
+
+    // <https://github.com/richardscollin/tmux-rs/issues/144>
+    #[test]
+    fn test_utf8_rpadcstr() {
+        unsafe {
+            assert_eq!(take(utf8_rpadcstr(c"x".as_ptr().cast(), 3)), b"  x");
+            assert_eq!(take(utf8_rpadcstr(c"abc".as_ptr().cast(), 3)), b"abc");
+            assert_eq!(take(utf8_rpadcstr(c"abcd".as_ptr().cast(), 3)), b"abcd");
+            assert_eq!(take(utf8_rpadcstr(c"".as_ptr().cast(), 2)), b"  ");
+        }
+    }
+
+    #[test]
+    fn test_utf8_padcstr() {
+        unsafe {
+            assert_eq!(take(utf8_padcstr(c"x".as_ptr().cast(), 3)), b"x  ");
+        }
+    }
+
+    // <https://github.com/richardscollin/tmux-rs/issues/142>
+    #[test]
+    fn test_utf8_strvis_multibyte_once() {
+        if !utf8_locale() {
+            return;
+        }
+        let src = "a\u{e9}\u{4e16}b".as_bytes();
+        unsafe {
+            let mut dst = [0u8; 64];
+            let n = utf8_strvis(dst.as_mut_ptr(), src.as_ptr(), src.len(), vis_flags::VIS_OCTAL);
+            assert_eq!(&dst[..n as usize], src);
+
+            let mut out = Vec::new();
+            utf8_strvis_(&mut out, src.as_ptr(), src.len(), vis_flags::VIS_OCTAL);
+            assert_eq!(out, src);
+        }
+    }
+
+    // An incomplete sequence is escaped byte by byte, never dropped. With a
+    // lead byte plus one continuation the inner loop runs, which is the path
+    // that used to rewind to before the start of the sequence.
+    #[test]
+    fn test_utf8_strvis_truncated_sequence() {
+        utf8_locale();
+        for (src, want) in [
+            (&[b'a', 0xc3][..], &b"a\\303"[..]),
+            (&[0xe4, 0xb8][..], &b"\\344\\270"[..]),
+            (&[b'a', 0xe4, 0xb8, b'b'][..], &b"a\\344\\270b"[..]),
+        ] {
+            unsafe {
+                let mut out = Vec::new();
+                utf8_strvis_(&mut out, src.as_ptr(), src.len(), vis_flags::VIS_OCTAL);
+                assert_eq!(out, want, "{src:x?}");
+
+                let mut dst = [0u8; 64];
+                let n = utf8_strvis(dst.as_mut_ptr(), src.as_ptr(), src.len(), vis_flags::VIS_OCTAL);
+                assert_eq!(&dst[..n as usize], want, "{src:x?}");
+            }
+        }
     }
 }
