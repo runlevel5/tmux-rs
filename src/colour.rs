@@ -870,15 +870,18 @@ pub fn colour_byname(name: &str) -> i32 {
         ("yellow4", 0x8b8b00),
     ];
 
-    if name.starts_with("grey") || name.starts_with("gray") {
-        if name.len() == 4 {
-            return -1;
+    // case insensitive, as in tmux 3.6
+    if let Some((prefix, rest)) = name.split_at_checked(4)
+        && (prefix.eq_ignore_ascii_case("grey") || prefix.eq_ignore_ascii_case("gray"))
+    {
+        if rest.is_empty() {
+            return 0xbebebe | COLOUR_FLAG_RGB;
         }
 
-        let Ok(c) = strtonum_(&name[4..], 0, 100) else {
+        let Ok(c) = strtonum_(rest, 0, 100) else {
             return -1;
         };
-        let c = (2.55f32 * (c as f32)).round() as i32;
+        let c = (2.55f64 * f64::from(c)).round() as i32;
 
         if !(0..=255).contains(&c) {
             return -1;
@@ -1115,5 +1118,28 @@ pub unsafe fn colour_parse_x11(mut p: *const u8) -> i32 {
             colour_tostring(colour)
         );
         colour
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // <https://github.com/richardscollin/tmux-rs/issues/143>
+    #[test]
+    fn test_colour_byname_grey() {
+        for name in ["gray", "grey", "gRay", "GREY"] {
+            assert_eq!(colour_byname(name), 0xbebebe | COLOUR_FLAG_RGB, "{name}");
+        }
+        assert_eq!(colour_byname("grey0"), colour_join_rgb(0, 0, 0));
+        assert_eq!(colour_byname("Gray100"), colour_join_rgb(255, 255, 255));
+        // C rounds 2.55 * c in double precision: 127.4999… and 229.4999…
+        assert_eq!(colour_byname("grey50"), colour_join_rgb(127, 127, 127));
+        assert_eq!(colour_byname("grey90"), colour_join_rgb(229, 229, 229));
+        assert_eq!(colour_byname("grey101"), -1);
+        assert_eq!(colour_byname("greyx"), -1);
+        // must not split inside a multi-byte character
+        assert_eq!(colour_byname("gre\u{100}"), -1);
+        assert_eq!(colour_byname("gr"), -1);
     }
 }
