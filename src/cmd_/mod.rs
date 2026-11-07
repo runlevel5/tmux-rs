@@ -348,6 +348,9 @@ pub unsafe fn cmd_unpack_argv(
         if argc == 0 {
             return 0;
         }
+        if !(0..=1000).contains(&argc) || len == 0 {
+            return -1;
+        }
         *argv = xcalloc_::<*mut u8>(argc as usize).as_ptr();
 
         *buf.add(len - 1) = b'\0';
@@ -898,12 +901,12 @@ pub unsafe fn cmd_template_replace(template: *const u8, s: Option<&str>, idx: c_
 
                     buf = xrealloc_(buf, len + (s.map(str::len).unwrap_or_default() * 3) + 1)
                         .as_ptr();
-                    for c in s.unwrap_or_default().chars() {
+                    for &c in s.unwrap_or_default().as_bytes() {
                         if quoted && !strchr(quote, c as i32).is_null() {
                             *buf.add(len) = b'\\';
                             len += 1;
                         }
-                        *buf.add(len) = c as u8;
+                        *buf.add(len) = c;
                         len += 1;
                     }
                     *buf.add(len) = b'\0';
@@ -938,6 +941,52 @@ mod test {
             free_(out);
 
             assert_eq!(n, m);
+        }
+    }
+
+    // <https://github.com/richardscollin/tmux-rs/issues/145>
+    #[test]
+    fn test_template_replace_multibyte() {
+        unsafe {
+            let out = cmd_template_replace(c"a %1 b".as_ptr().cast(), Some("\u{100}\u{1f600}"), 1);
+            let got = std::ffi::CStr::from_ptr(out.cast()).to_bytes().to_vec();
+            free_(out);
+            assert_eq!(got, "a \u{100}\u{1f600} b".as_bytes());
+        }
+    }
+
+    #[test]
+    fn test_template_replace_quoted() {
+        unsafe {
+            let out = cmd_template_replace(c"%%%".as_ptr().cast(), Some("a\"$b"), 1);
+            let got = std::ffi::CStr::from_ptr(out.cast()).to_bytes().to_vec();
+            free_(out);
+            assert_eq!(got, b"a\\\"\\$b");
+        }
+    }
+
+    // tmux 2d5736f2: a client must not be able to request a huge or negative argc
+    #[test]
+    fn test_unpack_argv_bounds() {
+        unsafe {
+            let mut argv: *mut *mut u8 = null_mut();
+            let mut buf = *b"a\0b\0";
+            assert_eq!(cmd_unpack_argv(buf.as_mut_ptr(), buf.len(), -1, &raw mut argv), -1);
+            assert_eq!(cmd_unpack_argv(buf.as_mut_ptr(), buf.len(), 1001, &raw mut argv), -1);
+            assert!(argv.is_null());
+
+            // tmux 02bd372c: arguments claimed but no data
+            assert_eq!(cmd_unpack_argv(buf.as_mut_ptr(), 0, 1, &raw mut argv), -1);
+            assert!(argv.is_null());
+
+            // more arguments claimed than present: fails part way through and
+            // frees what it allocated (the caller must not free it again)
+            assert_eq!(cmd_unpack_argv(buf.as_mut_ptr(), buf.len(), 3, &raw mut argv), -1);
+            argv = null_mut();
+
+            assert_eq!(cmd_unpack_argv(buf.as_mut_ptr(), buf.len(), 2, &raw mut argv), 0);
+            assert_eq!(std::ffi::CStr::from_ptr((*argv.add(1)).cast()).to_bytes(), b"b");
+            cmd_free_argv(2, argv);
         }
     }
 }
