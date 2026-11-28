@@ -1404,8 +1404,6 @@ pub unsafe fn format_width(expanded: &str) -> u32 {
                 }
                 if more == utf8_state::UTF8_DONE {
                     width += ud.width as u32;
-                } else {
-                    cp = cp.wrapping_sub(ud.have as usize);
                 }
             } else if *cp > 0x1f && *cp < 0x7f {
                 width += 1;
@@ -1584,5 +1582,22 @@ pub unsafe fn format_trim_right(expanded: *const u8, limit: u32) -> *mut u8 {
         }
         *out = b'\0';
         copy
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_format_width() {
+        unsafe {
+            assert_eq!(format_width("abc"), 3);
+            assert_eq!(format_width("a#[fg=red]b"), 2);
+            if crate::test_support::utf8_locale() {
+                // one narrow and one wide character
+                assert_eq!(format_width("a\u{e9}\u{4e16}"), 4);
+            }
+        }
     }
 }

@@ -105,6 +105,12 @@ bitflags::bitflags! {
 /// Limit on recursion.
 const FORMAT_LOOP_LIMIT: i32 = 100;
 
+/// Maximum pad and trim width.
+const FORMAT_MAX_WIDTH: i32 = 10000;
+
+/// Maximum precision.
+const FORMAT_MAX_PRECISION: i32 = 100;
+
 bitflags::bitflags! {
     /// Format expand flags.
     #[repr(transparent)]
@@ -3574,10 +3580,17 @@ pub unsafe fn format_unescape(mut s: *const u8) -> *mut u8 {
             if *s == b'#' && *s.add(1) == b'{' {
                 brackets += 1;
             }
-            if brackets == 0 && *s == b'#' && !strchr(c!(",#{}:"), *s.add(1) as i32).is_null() {
+            // the s[1] != NUL check is from later tmux: a trailing '#' must not
+            // be treated as an escape or the loop steps past the terminator
+            if brackets == 0
+                && *s == b'#'
+                && *s.add(1) != b'\0'
+                && !strchr(c!(",#{}:"), *s.add(1) as i32).is_null()
+            {
                 s = s.add(1);
                 *cp = *s;
                 cp = cp.add(1);
+                s = s.add(1);
                 continue;
             }
             if *s == b'}' {
@@ -3585,6 +3598,7 @@ pub unsafe fn format_unescape(mut s: *const u8) -> *mut u8 {
             }
             *cp = *s;
             cp = cp.add(1);
+            s = s.add(1);
         }
         *cp = b'\0';
         out
@@ -3755,6 +3769,9 @@ pub unsafe fn format_build_modifiers(
             // Skip any separator character.
             if *cp == b';' {
                 cp = cp.add(1);
+            }
+            if *cp == b'\0' {
+                break;
             }
 
             // Check single character modifiers with no arguments.
@@ -4225,8 +4242,10 @@ pub unsafe fn format_replace_expression(
 
             // The third argument may be precision.
             if argc >= 3 {
-                prec = match strtonum(*(*mexp).argv.add(2), i32::MIN, i32::MAX) {
-                    Ok(value) => value as u32,
+                prec = match strtonum(*(*mexp).argv.add(2), -FORMAT_MAX_PRECISION, FORMAT_MAX_PRECISION) {
+                    // C passes this to "%.*f", where a negative precision means
+                    // "not given", i.e. the default of 6
+                    Ok(value) => u32::try_from(value).unwrap_or(6),
                     Err(errstr) => {
                         format_log1!(
                             es,
@@ -4422,7 +4441,7 @@ pub unsafe fn format_replace(
                             b'=' => {
                                 if (*fm).argc < 1 {
                                 } else {
-                                    limit = strtonum(*(*fm).argv, i32::MIN, i32::MAX)
+                                    limit = strtonum(*(*fm).argv, -FORMAT_MAX_WIDTH, FORMAT_MAX_WIDTH)
                                         .unwrap_or_default();
                                     if (*fm).argc >= 2 && !(*(*fm).argv.add(1)).is_null() {
                                         marker = *(*fm).argv.add(1);
@@ -4431,9 +4450,8 @@ pub unsafe fn format_replace(
                             }
                             b'p' => {
                                 if (*fm).argc < 1 {
-                                    break;
                                 } else {
-                                    width = strtonum(*(*fm).argv, i32::MIN, i32::MAX)
+                                    width = strtonum(*(*fm).argv, -FORMAT_MAX_WIDTH, FORMAT_MAX_WIDTH)
                                         .unwrap_or_default();
                                 }
                             }
@@ -4946,6 +4964,9 @@ pub unsafe fn format_expand1(es: *mut format_expand_state, mut fmt: *const u8) -
                 continue;
             }
             fmt = fmt.add(1);
+            if *fmt == b'\0' {
+                break;
+            }
 
             let ch: u8 = *fmt;
             fmt = fmt.add(1);
@@ -5466,5 +5487,40 @@ pub unsafe fn format_grid_hyperlink(
             return None;
         }
         Some(cstr_to_str(uri).to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe fn take(ptr: *mut u8) -> Vec<u8> {
+        unsafe {
+            let v = std::ffi::CStr::from_ptr(ptr.cast()).to_bytes().to_vec();
+            free_(ptr);
+            v
+        }
+    }
+
+    // used by the `#{l:...}` modifier; the port used to loop forever here
+    #[test]
+    fn test_format_unescape() {
+        unsafe {
+            assert_eq!(take(format_unescape(c"abcd".as_ptr().cast())), b"abcd");
+            assert_eq!(take(format_unescape(c"".as_ptr().cast())), b"");
+            assert_eq!(take(format_unescape(c"a#,b#}c##d#:e".as_ptr().cast())), b"a,b}c#d:e");
+            // escapes inside #{...} are left alone
+            assert_eq!(take(format_unescape(c"#{a#,b}#,".as_ptr().cast())), b"#{a#,b},");
+            // a trailing '#' is kept and does not run off the end
+            assert_eq!(take(format_unescape(c"ab#".as_ptr().cast())), b"ab#");
+        }
+    }
+
+    #[test]
+    fn test_format_strip() {
+        unsafe {
+            assert_eq!(take(format_strip(c"a#,b".as_ptr().cast())), b"a,b");
+            assert_eq!(take(format_strip(c"#{a#,b}".as_ptr().cast())), b"#{a#,b}");
+        }
     }
 }
