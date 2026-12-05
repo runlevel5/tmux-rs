@@ -44,7 +44,7 @@ pub unsafe fn regsub_expand(
     unsafe {
         let mut cp = with;
         while *cp != b'\0' {
-            if *cp == b'\\' {
+            if *cp == b'\\' && *cp.add(1) != b'\0' {
                 cp = cp.add(1);
                 if *cp >= b'0' as _ && *cp <= b'9' as _ {
                     let i = (*cp - b'0') as u32;
@@ -56,6 +56,8 @@ pub unsafe fn regsub_expand(
                             (*m.add(i as _)).rm_so as usize,
                             (*m.add(i as _)).rm_eo as usize,
                         );
+                        // the C loop is a `for`, so its `continue` still advances cp
+                        cp = cp.add(1);
                         continue;
                     }
                 }
@@ -84,6 +86,9 @@ pub unsafe fn regsub(
 
         if *text == b'\0' {
             return xstrdup(c!("")).cast().as_ptr();
+        }
+        if *pattern == b'\0' {
+            return xstrdup(text).as_ptr();
         }
         if regcomp(&raw mut r, pattern, flags) != 0 {
             return null_mut();
@@ -160,5 +165,51 @@ pub unsafe fn regsub(
 
         regfree(&raw mut r);
         buf
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe fn run(pattern: &std::ffi::CStr, with: &std::ffi::CStr, text: &std::ffi::CStr) -> Option<Vec<u8>> {
+        unsafe {
+            let out = regsub(
+                pattern.as_ptr().cast(),
+                with.as_ptr().cast(),
+                text.as_ptr().cast(),
+                libc::REG_EXTENDED,
+            );
+            if out.is_null() {
+                return None;
+            }
+            let v = std::ffi::CStr::from_ptr(out.cast()).to_bytes().to_vec();
+            free_(out);
+            Some(v)
+        }
+    }
+
+    #[test]
+    fn test_regsub_basic() {
+        unsafe {
+            assert_eq!(run(c"b+", c"X", c"abbbc").unwrap(), b"aXc");
+            assert_eq!(run(c"(b)(c)", c"\\2\\1", c"abcd").unwrap(), b"acbd");
+        }
+    }
+
+    // tmux 3badbc50: a trailing backslash must not read past the end of `with`
+    #[test]
+    fn test_regsub_trailing_backslash() {
+        unsafe {
+            assert_eq!(run(c"b", c"X\\", c"abc").unwrap(), b"aX\\c");
+        }
+    }
+
+    // tmux 1a511938: an empty pattern returns the text unchanged
+    #[test]
+    fn test_regsub_empty_pattern() {
+        unsafe {
+            assert_eq!(run(c"", c"X", c"abc").unwrap(), b"abc");
+        }
     }
 }
