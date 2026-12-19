@@ -298,6 +298,16 @@ pub unsafe fn tty_open(tty: *mut tty, cause: *mut *mut u8) -> i32 {
         }
 
         evtimer_set(
+            &raw mut (*tty).clipboard_timer,
+            tty_clipboard_query_callback,
+            NonNull::new_unchecked(tty),
+        );
+        evtimer_set(
+            &raw mut (*tty).start_timer,
+            tty_start_timer_callback,
+            NonNull::new_unchecked(tty),
+        );
+        evtimer_set(
             &raw mut (*tty).timer,
             tty_timer_callback,
             NonNull::new_unchecked(tty),
@@ -320,7 +330,7 @@ pub unsafe extern "C-unwind" fn tty_start_timer_callback(
         let c = (*tty).client;
 
         log_debug!("{}: start timer fired", _s((*c).name));
-        if (*tty)
+        if !(*tty)
             .flags
             .intersects(tty_flags::TTY_HAVEDA | tty_flags::TTY_HAVEDA2 | tty_flags::TTY_HAVEXDA)
         {
@@ -388,11 +398,6 @@ pub unsafe fn tty_start_tty(tty: *mut tty) {
             tty_putcode(tty, tty_code_code::TTYC_ENBP);
         }
 
-        evtimer_set(
-            &raw mut (*tty).start_timer,
-            tty_start_timer_callback,
-            NonNull::new_unchecked(tty),
-        );
         evtimer_add(&raw mut (*tty).start_timer, &raw const tv);
 
         (*tty).flags |= tty_flags::TTY_STARTED;
@@ -465,6 +470,7 @@ pub unsafe fn tty_stop_tty(tty: *mut tty) {
         (*tty).flags &= !tty_flags::TTY_STARTED;
 
         evtimer_del(&raw mut (*tty).start_timer);
+        evtimer_del(&raw mut (*tty).clipboard_timer);
 
         event_del(&raw mut (*tty).timer);
         (*tty).flags &= !tty_flags::TTY_BLOCK;
@@ -3822,11 +3828,6 @@ pub unsafe fn tty_clipboard_query(tty: *mut tty) {
         tty_putcode_ss(tty, tty_code_code::TTYC_MS, c!(""), c!("?"));
 
         (*tty).flags |= tty_flags::TTY_OSC52QUERY;
-        evtimer_set(
-            &raw mut (*tty).clipboard_timer,
-            tty_clipboard_query_callback,
-            NonNull::new_unchecked(tty),
-        );
         evtimer_add(&raw mut (*tty).clipboard_timer, &tv);
     }
 }
