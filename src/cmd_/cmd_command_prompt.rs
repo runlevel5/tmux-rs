@@ -143,7 +143,7 @@ unsafe fn cmd_command_prompt_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_
             cdata.prompt_type = status_prompt_type(type_);
             if cdata.prompt_type == prompt_type::PROMPT_TYPE_INVALID {
                 cmdq_error!(item, "unknown type: {}", _s(type_));
-                cmd_command_prompt_free(NonNull::new_unchecked(Box::into_raw(cdata)));
+                cmd_command_prompt_free(Box::into_non_null(cdata));
                 return cmd_retval::CMD_RETURN_ERROR;
             }
         } else {

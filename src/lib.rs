@@ -806,12 +806,8 @@ enum cell_type {
 }
 
 /// Cell borders.
-const CELL_BORDERS: [u8; 13] = [
-    b' ', b'x', b'q', b'l', b'k', b'm', b'j', b'w', b'v', b't', b'u', b'n', b'~',
-];
-const SIMPLE_BORDERS: [u8; 13] = [
-    b' ', b'|', b'-', b'+', b'+', b'+', b'+', b'+', b'+', b'+', b'+', b'+', b'.',
-];
+const CELL_BORDERS: [u8; 13] = *b" xqlkmjwvtun~";
+const SIMPLE_BORDERS: [u8; 13] = *b" |-+++++++++.";
 const PADDED_BORDERS: [u8; 13] = [b' '; 13];
 
 /// Grid cell data.

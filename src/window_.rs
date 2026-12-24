@@ -843,13 +843,12 @@ pub unsafe fn window_remove_pane(w: *mut window, wp: *mut window_pane) {
 
 pub unsafe fn window_pane_at_index(w: *mut window, idx: u32) -> *mut window_pane {
     unsafe {
-        let mut n: u32 = options_get_number___::<u32>(&*(*w).options, "pane-base-index");
+        let base: u32 = options_get_number___::<u32>(&*(*w).options, "pane-base-index");
 
-        for wp in tailq_foreach::<_, discr_entry>(&raw mut (*w).panes).map(NonNull::as_ptr) {
+        for (n, wp) in (base..).zip(tailq_foreach::<_, discr_entry>(&raw mut (*w).panes).map(NonNull::as_ptr)) {
             if n == idx {
                 return wp;
             }
-            n += 1;
         }
 
         null_mut()

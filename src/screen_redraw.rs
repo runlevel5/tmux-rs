@@ -28,7 +28,7 @@ pub enum screen_redraw_border_type {
     SCREEN_REDRAW_BORDER_TOP,
     SCREEN_REDRAW_BORDER_BOTTOM,
 }
-const BORDER_MARKERS: [u8; 6] = [b' ', b' ', b'+', b',', b'.', b'-'];
+const BORDER_MARKERS: [u8; 6] = *b"  +,.-";
 
 /// Get cell border character.
 pub unsafe fn screen_redraw_border_set(
@@ -424,7 +424,7 @@ pub unsafe fn screen_redraw_make_pane_status(
     unsafe {
         let w = (*wp.as_ptr()).window;
         let mut gc: grid_cell = std::mem::zeroed();
-        let width: u32;
+        
         let mut px: u32;
         let mut py: u32;
         let mut ctx: MaybeUninit<screen_write_ctx> = MaybeUninit::uninit();
@@ -454,13 +454,13 @@ pub unsafe fn screen_redraw_make_pane_status(
         let fmt = options_get_string_((*wp).options, "pane-border-format");
 
         let expanded = format_expand_time(ft, fmt);
-        if (*wp).sx < 4 {
+        let width: u32 = if (*wp).sx < 4 {
             (*wp).status_size = 0;
-            width = 0;
+            0
         } else {
             (*wp).status_size = (*wp).sx as usize - 4;
-            width = (*wp).sx - 4;
-        }
+            (*wp).sx - 4
+        };
 
         old = (*wp).status_screen.clone();
         screen_init(&raw mut (*wp).status_screen, width, 1, 0);

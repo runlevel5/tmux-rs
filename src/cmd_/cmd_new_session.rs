@@ -156,8 +156,7 @@ unsafe fn cmd_new_session_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_ret
                     prefix = xstrdup__(&(*groupwith).name);
                 } else {
                     prefix = session_check_name(group)
-                        .map(|s| CString::new(s).unwrap().into_raw().cast())
-                        .unwrap_or_default();
+                        .map_or_default(|s| CString::new(s).unwrap().into_raw().cast());
                     if prefix.is_null() {
                         cmdq_error!(item, "invalid session group: {}", _s(group));
                         break 'fail;
