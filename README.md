@@ -21,6 +21,9 @@ A rust port of [tmux](https://github.com/tmux/tmux). This is a fork of
 [Collin Richards' tmux-rs](https://github.com/richardscollin/tmux-rs), maintained
 separately because the upstream project has been inactive for several months.
 
+tmux-rs is currently equivalent to tmux 3.5a: it aims to behave like that release,
+plus a number of bug fixes taken from later tmux versions.
+
 ## Why?
 
 Why not? This a fun hobby project for me. It's been my gardening for the past year.
@@ -36,7 +39,7 @@ Like `tmux`, it requires `libevent2` and terminfo database (usually packaged wit
 
 ```sh
 sudo apt-get install libncurses libevent-dev
-cargo install tmux-rs
+cargo install --git https://github.com/runlevel5/tmux-rs
 tmux-rs
 ```
 
@@ -44,6 +47,6 @@ tmux-rs
 
 ```sh
 brew install libevent ncurses
-cargo install tmux-rs
+cargo install --git https://github.com/runlevel5/tmux-rs
 tmux-rs
 ```
