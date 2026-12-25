@@ -571,7 +571,8 @@ pub unsafe fn session_group_find(name: &str) -> *mut session_group {
         let mut sg = MaybeUninit::<session_group>::uninit();
         let sg = sg.as_mut_ptr();
 
-        (*sg).name = Cow::Borrowed(std::mem::transmute::<&str, &'static str>(name));
+        // `write`, not `=`: assignment would drop the uninitialised field first
+        (&raw mut (*sg).name).write(Cow::Borrowed(std::mem::transmute::<&str, &'static str>(name)));
         rb_find(&raw mut SESSION_GROUPS, sg)
     }
 }

@@ -75,7 +75,10 @@ pub unsafe fn screen_init(s: *mut screen, sx: u32, sy: u32, hlimit: u32) {
         (*s).default_mode = mode_flag::empty();
         (*s).ccolour = -1;
         (*s).default_ccolour = -1;
-        (*s).tabs = None;
+        // `write`, not `=`: this function initialises memory that is often uninitialised
+        // (stack or malloc), and assignment would first drop the garbage as if it were a
+        // live reference-counted pointer
+        (&raw mut (*s).tabs).write(None);
         (*s).sel = null_mut();
 
         #[cfg(feature = "sixel")]
