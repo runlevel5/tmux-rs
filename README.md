@@ -17,7 +17,9 @@
 
 # tmux-rs
 
-A rust port of [tmux](https://github.com/tmux/tmux).
+A rust port of [tmux](https://github.com/tmux/tmux). This is a fork of
+[Collin Richards' tmux-rs](https://github.com/richardscollin/tmux-rs), maintained
+separately because the upstream project has been inactive for several months.
 
 ## Why?
 
