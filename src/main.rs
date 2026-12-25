@@ -1,7 +1,7 @@
 use ::std::{
     alloc::{GlobalAlloc, Layout},
     ffi::CString,
-    str::FromStr as _,
+    os::unix::ffi::OsStringExt as _,
 };
 
 struct MyAlloc;
@@ -35,12 +35,16 @@ unsafe impl GlobalAlloc for MyAlloc {
 // It could also be interesting to add in a histogram for viewing memory allocations
 
 fn main() {
-    let args = std::env::args().collect::<Vec<String>>();
-    let args = args
-        .into_iter()
-        .map(|s| CString::from_str(&s).unwrap())
-        .collect::<Vec<CString>>();
-    let mut args: Vec<*mut u8> = args.into_iter().map(|s| s.into_raw().cast()).collect();
+    // arguments are arbitrary bytes, not necessarily UTF-8 (file names, pasted text,
+    // key sequences), so take them as OS strings rather than `String`s
+    let mut args: Vec<*mut u8> = std::env::args_os()
+        .map(|s| {
+            CString::new(s.into_vec())
+                .expect("the OS never passes an argument containing NUL")
+                .into_raw()
+                .cast()
+        })
+        .collect();
 
     // TODO
     // passing null_mut() as env is ok for now because setproctitle call was removed

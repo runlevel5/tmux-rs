@@ -162,10 +162,15 @@ pub fn colour_fromstring(s: &str) -> i32 {
         if s.len() < 7 {
             return -1;
         }
+        // `get` rather than indexing: the name is user input and may contain multi-byte
+        // characters, where a fixed byte offset can fall inside a character
+        let (Some(r), Some(g), Some(b)) = (s.get(1..3), s.get(3..5), s.get(5..7)) else {
+            return -1;
+        };
         if let (Ok(r), Ok(g), Ok(b)) = (
-            u8::from_str_radix(&s[1..3], 16),
-            u8::from_str_radix(&s[3..5], 16),
-            u8::from_str_radix(&s[5..7], 16),
+            u8::from_str_radix(r, 16),
+            u8::from_str_radix(g, 16),
+            u8::from_str_radix(b, 16),
         ) {
             return colour_join_rgb(r, g, b);
         } else {
@@ -173,14 +178,14 @@ pub fn colour_fromstring(s: &str) -> i32 {
         }
     }
 
-    if s.len() > 6 && s[..6].eq_ignore_ascii_case("colour") {
+    if s.len() > 6 && s.get(..6).is_some_and(|p| p.eq_ignore_ascii_case("colour")) {
         let Ok(n) = strtonum_(&s[6..], 0i32, 255) else {
             return -1;
         };
         return n | COLOUR_FLAG_256;
     }
 
-    if s.len() > 5 && s[..5].eq_ignore_ascii_case("color") {
+    if s.len() > 5 && s.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("color")) {
         let Ok(n) = strtonum_(&s[5..], 0i32, 255) else {
             return -1;
         };
@@ -1124,6 +1129,17 @@ pub unsafe fn colour_parse_x11(mut p: *const u8) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_colour_fromstring_multibyte_does_not_panic() {
+        assert_eq!(colour_fromstring("#ff0080"), colour_join_rgb(0xff, 0x00, 0x80));
+        assert_eq!(colour_fromstring("colour12"), 12 | COLOUR_FLAG_256);
+        assert_eq!(colour_fromstring("COLOR7"), 7 | COLOUR_FLAG_256);
+        // byte offsets 5, 6 and the hex pairs all land inside a character here
+        for s in ["caf\u{fffd} x", "\u{65e5}\u{672c}\u{8a9e}x", "#\u{65e5}\u{672c}", "#a\u{e9}bcd", "colo\u{e9}r1"] {
+            assert_eq!(colour_fromstring(s), -1, "{s}");
+        }
+    }
 
     // <https://github.com/richardscollin/tmux-rs/issues/143>
     #[test]

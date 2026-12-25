@@ -255,7 +255,7 @@ pub unsafe fn session_check_name(name: *const u8) -> Option<String> {
             vis_flags::VIS_OCTAL | vis_flags::VIS_CSTYLE | vis_flags::VIS_TAB | vis_flags::VIS_NL,
         );
         free_(copy);
-        Some(String::from_utf8(new_name).unwrap())
+        Some(string_from_utf8_lossy(new_name))
     }
 }
 

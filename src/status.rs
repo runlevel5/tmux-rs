@@ -1973,7 +1973,29 @@ fn status_prompt_complete_prefix(list: &[String]) -> String {
             );
     }
 
+    // the comparison above is by byte, so two names that differ inside a multi-byte
+    // character share part of that character; back up to a whole one
+    while !first.is_char_boundary(prefix_len) {
+        prefix_len -= 1;
+    }
+
     first[..prefix_len].to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_status_prompt_complete_prefix() {
+        let list = |items: &[&str]| items.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(status_prompt_complete_prefix(&[]), "");
+        assert_eq!(status_prompt_complete_prefix(&list(&["new-window", "new-session"])), "new-");
+        assert_eq!(status_prompt_complete_prefix(&list(&["abc"])), "abc");
+        // U+00E9 and U+00E8 share their first byte
+        assert_eq!(status_prompt_complete_prefix(&list(&["x\u{e9}1", "x\u{e8}2"])), "x");
+        assert_eq!(status_prompt_complete_prefix(&list(&["\u{e9}1", "\u{e8}2"])), "");
+    }
 }
 
 /// Complete word menu callback.

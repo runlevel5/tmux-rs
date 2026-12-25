@@ -2711,10 +2711,55 @@ impl std::fmt::Display for DisplayCStrPtr {
             unsafe { libc::strlen(self.0) }
         };
 
+        let truncated = f.precision().is_some() || f.width().is_some();
         let s: &[u8] = unsafe { std::slice::from_raw_parts(self.0, len) };
-        let s = std::str::from_utf8(s).unwrap_or("%s-invalid-utf8");
-        f.write_str(s)
+        write_utf8_lossy(f, s, truncated)
     }
+}
+
+/// Write `bytes` as text, with U+FFFD in place of each invalid UTF-8 sequence.
+///
+/// C strings in tmux are arbitrary bytes, but Rust formatting needs `str`. Nothing is dropped
+/// silently and nothing panics. If `truncated` is set the bytes were cut to a byte length (a
+/// `{:.N}` precision), so a partial character at the very end is the cut, not bad data, and is
+/// left out like C's `%.*s` would leave out the rest of the string.
+fn write_utf8_lossy(
+    f: &mut impl std::fmt::Write,
+    mut bytes: &[u8],
+    truncated: bool,
+) -> std::fmt::Result {
+    loop {
+        match std::str::from_utf8(bytes) {
+            Ok(s) => return f.write_str(s),
+            Err(err) => {
+                let (valid, rest) = bytes.split_at(err.valid_up_to());
+                f.write_str(std::str::from_utf8(valid).unwrap_or_default())?;
+                match err.error_len() {
+                    Some(n) => {
+                        f.write_char(char::REPLACEMENT_CHARACTER)?;
+                        bytes = &rest[n..];
+                    }
+                    // the input ends part way through a character
+                    None if truncated => return Ok(()),
+                    None => return f.write_char(char::REPLACEMENT_CHARACTER),
+                }
+            }
+        }
+    }
+}
+
+/// The longest prefix of `bytes` that is valid UTF-8.
+fn utf8_valid_prefix(bytes: &[u8]) -> &str {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(err) => std::str::from_utf8(&bytes[..err.valid_up_to()]).unwrap_or_default(),
+    }
+}
+
+/// Convert bytes that are expected to be UTF-8 into a `String`, replacing anything that is not.
+pub(crate) fn string_from_utf8_lossy(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
 }
 
 // TOOD make usable in const context
@@ -2768,10 +2813,18 @@ pub(crate) fn i32_to_ordering(value: i32) -> std::cmp::Ordering {
     }
 }
 
+/// Borrow a C string as `&str`. Panics on a null pointer; see [`cstr_to_str_`] for how
+/// bytes that are not UTF-8 are handled.
 pub(crate) unsafe fn cstr_to_str<'a>(ptr: *const u8) -> &'a str {
-    unsafe { cstr_to_str_(ptr).unwrap() }
+    unsafe { cstr_to_str_(ptr).expect("cstr_to_str called with a null pointer") }
 }
 
+/// Borrow a C string as `&str`, or `None` for a null pointer.
+///
+/// tmux strings are arbitrary bytes that come from users and from programs running in panes,
+/// so invalid UTF-8 must never bring the server down. A borrowed `&str` cannot hold the bad
+/// bytes and cannot allocate a replacement, so the string is cut at the first invalid byte.
+/// Callers that must preserve every byte should work on the bytes instead.
 pub(crate) unsafe fn cstr_to_str_<'a>(ptr: *const u8) -> Option<&'a str> {
     unsafe {
         if ptr.is_null() {
@@ -2781,7 +2834,7 @@ pub(crate) unsafe fn cstr_to_str_<'a>(ptr: *const u8) -> Option<&'a str> {
 
         let bytes = std::slice::from_raw_parts(ptr.cast::<u8>(), len);
 
-        Some(std::str::from_utf8(bytes).expect("bad cstr_to_str"))
+        Some(utf8_valid_prefix(bytes))
     }
 }
 
@@ -2847,6 +2900,68 @@ trait Reverseable {
 impl Reverseable for cmp::Ordering {
     fn maybe_reverse(self, reversed: bool) -> Self {
         if reversed { self.reverse() } else { self }
+    }
+}
+
+#[cfg(test)]
+mod utf8_boundary_tests {
+    use super::*;
+
+    fn lossy(bytes: &[u8], truncated: bool) -> String {
+        let mut out = String::new();
+        write_utf8_lossy(&mut out, bytes, truncated).unwrap();
+        out
+    }
+
+    #[test]
+    fn test_write_utf8_lossy() {
+        assert_eq!(lossy(b"", false), "");
+        assert_eq!(
+            lossy("a\u{e9}\u{4e16}".as_bytes(), false),
+            "a\u{e9}\u{4e16}"
+        );
+        // an invalid byte in the middle, and an unfinished character at the end
+        assert_eq!(lossy(b"a\xffb", false), "a\u{fffd}b");
+        assert_eq!(lossy(b"ab\xc3", false), "ab\u{fffd}");
+        assert_eq!(lossy(b"\xff\xfe", false), "\u{fffd}\u{fffd}");
+        // cut by a precision: the partial character is dropped, real damage is still shown
+        assert_eq!(lossy(b"ab\xc3", true), "ab");
+        assert_eq!(lossy(b"a\xffb\xe4\xb8", true), "a\u{fffd}b");
+    }
+
+    #[test]
+    fn test_display_c_string() {
+        unsafe {
+            assert_eq!(format!("{}", _s(c"plain".as_ptr().cast::<u8>())), "plain");
+            assert_eq!(
+                format!("{}", _s(c"ab\xc3".as_ptr().cast::<u8>())),
+                "ab\u{fffd}"
+            );
+            assert_eq!(format!("{}", _s(std::ptr::null::<u8>())), "(null)");
+            // "é" is two bytes; a precision of 2 cuts it in half
+            assert_eq!(format!("{:.2}", _s(c"a\u{e9}b".as_ptr().cast::<u8>())), "a");
+            assert_eq!(
+                format!("{:.3}", _s(c"a\u{e9}b".as_ptr().cast::<u8>())),
+                "a\u{e9}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_cstr_to_str_never_panics() {
+        unsafe {
+            assert_eq!(cstr_to_str(c"hello".as_ptr().cast()), "hello");
+            assert_eq!(cstr_to_str(c"ab\xc3".as_ptr().cast()), "ab");
+            assert_eq!(cstr_to_str(c"\xff".as_ptr().cast()), "");
+            assert_eq!(cstr_to_str(c"a\xffb".as_ptr().cast()), "a");
+            assert_eq!(cstr_to_str_(std::ptr::null()), None);
+        }
+    }
+
+    #[test]
+    fn test_string_from_utf8_lossy() {
+        assert_eq!(string_from_utf8_lossy(b"ok".to_vec()), "ok");
+        assert_eq!(string_from_utf8_lossy(b"a\xffb".to_vec()), "a\u{fffd}b");
     }
 }
 

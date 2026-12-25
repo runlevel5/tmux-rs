@@ -338,6 +338,6 @@ pub unsafe fn paste_make_sample(pb: *mut paste_buffer) -> String {
         if (*pb).size > width || buf.len() > width {
             buf.extend(b"...");
         }
-        String::from_utf8(buf).unwrap()
+        string_from_utf8_lossy(buf)
     }
 }

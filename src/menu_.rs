@@ -531,9 +531,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
         }
         let state = cmdq_new_state(&raw mut (*md).fs, event, cmdq_state_flags::empty());
 
-        let ptr = item.command.as_ptr();
-        let cmd_str =
-            std::str::from_utf8(std::slice::from_raw_parts(ptr.cast(), libc::strlen(ptr))).unwrap();
+        let cmd_str = cstr_to_str(item.command.as_ptr().cast());
         let status = cmd_parse_and_append(cmd_str, None, c, state, &raw mut error);
         if status == cmd_parse_status::CMD_PARSE_ERROR {
             cmdq_append(c, cmdq_get_error(error).as_ptr());

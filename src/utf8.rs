@@ -765,7 +765,7 @@ pub fn utf8_to_string(src: &[utf8_data]) -> String {
         dst.extend(src.initialized_slice());
     }
 
-    String::from_utf8(dst).unwrap()
+    string_from_utf8_lossy(dst)
 }
 
 pub unsafe fn utf8_cstrwidth(mut s: *const u8) -> u32 {

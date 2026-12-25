@@ -4765,7 +4765,7 @@ pub unsafe fn window_copy_match_at_cursor(data: *mut window_copy_mode_data) -> O
             grid_get_cell(gd, px, (*gd).hsize + py - (*data).oy, &raw mut gc);
             buf.extend(gc.data.initialized_slice());
         }
-        Some(String::from_utf8(buf).unwrap())
+        Some(string_from_utf8_lossy(buf))
     }
 }
 
