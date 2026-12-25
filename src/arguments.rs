@@ -352,7 +352,7 @@ pub unsafe fn args_copy_copy_value(
                 let mut expanded = xstrdup((*from).union_.string).as_ptr();
                 for i in 0..argc {
                     let s =
-                        cmd_template_replace(expanded, cstr_to_str_(*argv.add(i as usize)), i + 1);
+                        cmd_template_replace(expanded, cstr_opt(*argv.add(i as usize)).map(CStr::to_bytes), i + 1);
                     free_(expanded);
                     expanded = s;
                 }
@@ -478,12 +478,13 @@ macro_rules! args_print_add {
 }
 pub unsafe fn args_print_add_(buf: *mut *mut u8, len: *mut usize, fmt: std::fmt::Arguments) {
     unsafe {
-        let s = CString::new(fmt.to_string()).unwrap();
+        let s = format_cstring(fmt);
 
-        *len += s.as_bytes().len();
+        *len += strlen(s);
         *buf = xrealloc(*buf as *mut c_void, *len).cast().as_ptr();
 
-        strlcat(*buf, s.as_ptr().cast(), *len);
+        strlcat(*buf, s, *len);
+        free_(s);
     }
 }
 
@@ -801,7 +802,7 @@ pub unsafe fn args_make_commands_prepare<'a>(
         let mut file = null();
         cmd_get_source(self_, &raw mut file, &(*state).pi.line);
         if !file.is_null() {
-            (*state).pi.file = Some(cstr_to_str(xstrdup(file).as_ptr()));
+            (*state).pi.file = Some(cstr_bytes(xstrdup(file).as_ptr()));
         }
         (*state).pi.c = tc;
         if !(*state).pi.c.is_null() {
@@ -833,7 +834,7 @@ pub unsafe fn args_make_commands(
         log_debug!("{}: {}", __func__, _s(cmd));
         cmd_log_argv!(argc, argv, "args_make_commands");
         for i in 0..argc {
-            let new_cmd = cmd_template_replace(cmd, cstr_to_str_(*argv.add(i as usize)), i + 1);
+            let new_cmd = cmd_template_replace(cmd, cstr_opt(*argv.add(i as usize)).map(CStr::to_bytes), i + 1);
             log_debug!(
                 "{}: %%{} {}: {}",
                 __func__,
@@ -846,7 +847,7 @@ pub unsafe fn args_make_commands(
         }
         log_debug!("{}: {}", __func__, _s(cmd));
 
-        let pr = cmd_parse_from_string(cstr_to_str(cmd), Some(&(*state).pi));
+        let pr = cmd_parse_from_string(cstr_bytes(cmd), Some(&(*state).pi));
         free_(cmd);
 
         match pr {
@@ -859,10 +860,6 @@ pub unsafe fn args_make_commands(
     }
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "this usage is okay, getting pointer to call free"
-)]
 /// Free commands state.
 pub unsafe fn args_make_commands_free(state: *mut args_command_state) {
     unsafe {
@@ -876,7 +873,7 @@ pub unsafe fn args_make_commands_free(state: *mut args_command_state) {
             (*state)
                 .pi
                 .file
-                .map_or_default(str::as_ptr)
+                .map_or_default(<[u8]>::as_ptr)
                 .cast_mut(),
         ); // TODO casting away const
         free_((*state).cmd);

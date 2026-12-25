@@ -51,8 +51,7 @@ pub fn usage() -> ! {
 
 unsafe fn getshell() -> Cow<'static, CStr> {
     unsafe {
-        if let Ok(shell) = std::env::var("SHELL")
-            && let shell = CString::new(shell).unwrap()
+        if let Some(shell) = env_cstring("SHELL")
             && checkshell(Some(&shell))
         {
             return Cow::Owned(shell);
@@ -62,7 +61,7 @@ unsafe fn getshell() -> Cow<'static, CStr> {
             && !(*pw.as_ptr()).pw_shell.is_null()
             && checkshell(Some(CStr::from_ptr((*pw.as_ptr()).pw_shell)))
         {
-            return Cow::Owned(CString::new(cstr_to_str((*pw.as_ptr()).pw_shell.cast())).unwrap());
+            return Cow::Owned(CStr::from_ptr((*pw.as_ptr()).pw_shell).to_owned());
         }
 
         Cow::Borrowed(CStr::from_ptr(_PATH_BSHELL.cast()))
@@ -124,9 +123,11 @@ unsafe fn areshell(shell: &CStr) -> bool {
 unsafe fn expand_path(path: *const u8, home: Option<&CStr>) -> Option<CString> {
     unsafe {
         if strncmp(path, c!("~/"), 2) == 0 {
-            return Some(
-                CString::new(format!("{}{}", home?.to_str().unwrap(), _s(path.add(1)))).unwrap(),
-            );
+            return Some(cstring_from_bytes(format_bytes(format_args!(
+                "{}{}",
+                _b(home?.to_bytes()),
+                _s(path.add(1))
+            ))));
         }
 
         if *path == b'$' {
@@ -147,11 +148,11 @@ unsafe fn expand_path(path: *const u8, home: Option<&CStr>) -> Option<CString> {
                 end = c!("");
             }
             return Some(
-                CString::new(format!("{}{}", _s(transmute_ptr((*value).value)), _s(end))).unwrap(),
+                cstring_from_bytes(format_bytes(format_args!("{}{}", _s(transmute_ptr((*value).value)), _s(end)))),
             );
         }
 
-        Some(CString::new(cstr_to_str(path)).unwrap())
+        Some(CStr::from_ptr(path.cast()).to_owned())
     }
 }
 
@@ -176,15 +177,15 @@ unsafe fn expand_paths(s: &str, paths: &mut Vec<CString>, ignore_errors: i32) {
                 continue;
             };
 
-            match PathBuf::from(expanded.to_str().unwrap()).canonicalize() {
+            match path_from_bytes(expanded.to_bytes()).canonicalize() {
                 Ok(resolved) => {
-                    path = CString::new(resolved.into_os_string().into_string().unwrap()).unwrap();
+                    path = path_into_cstring(resolved);
                     // free_(expanded);
                 }
                 Err(_) => {
                     log_debug!(
                         "{func}: realpath(\"{}\") failed: {}",
-                        expanded.to_string_lossy(),
+                        _b(expanded.to_bytes()),
                         strerror(errno!()),
                     );
                     if ignore_errors != 0 {
@@ -196,7 +197,7 @@ unsafe fn expand_paths(s: &str, paths: &mut Vec<CString>, ignore_errors: i32) {
             }
 
             if paths.contains(&path) {
-                log_debug!("{func}: duplicate path: {}", path.to_string_lossy());
+                log_debug!("{func}: duplicate path: {}", _b(path.to_bytes()));
                 // free_(path);
                 continue;
             }
@@ -229,7 +230,7 @@ unsafe fn make_label(mut label: *const u8, cause: *mut *mut u8) -> *const u8 {
             paths.truncate(1);
             let mut path = paths.pop().unwrap(); /* can only have one socket! */
 
-            base = format_nul!("{}/tmux-rs-{}", path.to_string_lossy(), uid);
+            base = format_nul!("{}/tmux-rs-{}", _b(path.to_bytes()), uid);
             if mkdir(base.cast(), S_IRWXU) != 0 && errno!() != EEXIST {
                 *cause = format_nul!(
                     "couldn't create directory {} ({})",
@@ -254,7 +255,7 @@ unsafe fn make_label(mut label: *const u8, cause: *mut *mut u8) -> *const u8 {
                 *cause = format_nul!("directory {} has unsafe permissions", _s(base));
                 break 'fail;
             }
-            path = CString::new(format!("{}/{}", _s(base), _s(label))).unwrap();
+            path = cstring_from_bytes(format_bytes(format_args!("{}/{}", _s(base), _s(label))));
             free_(base);
             return path.into_raw().cast();
         }
@@ -312,8 +313,8 @@ pub unsafe fn get_timer() -> u64 {
 pub fn find_cwd() -> Option<PathBuf> {
     let cwd = std::env::current_dir().ok()?;
 
-    let pwd = match std::env::var("PWD") {
-        Ok(val) if !val.is_empty() => PathBuf::from(val),
+    let pwd = match std::env::var_os("PWD") {
+        Some(val) if !val.is_empty() => PathBuf::from(val),
         _ => return Some(cwd),
     };
 
@@ -328,7 +329,7 @@ pub fn find_cwd() -> Option<PathBuf> {
         return Some(cwd);
     };
 
-    if resolved1 == resolved2 {
+    if resolved1 != resolved2 {
         return Some(cwd);
     }
 
@@ -338,10 +339,11 @@ pub fn find_cwd() -> Option<PathBuf> {
 pub fn find_home() -> Option<&'static CStr> {
     unsafe {
         static HOME: OnceLock<Option<CString>> = OnceLock::new();
-        HOME.get_or_init(|| match std::env::var("HOME") {
-            Ok(home) if !home.is_empty() => Some(CString::new(home).unwrap()),
+        HOME.get_or_init(|| match env_cstring("HOME") {
+            Some(home) if !home.is_empty() => Some(home),
             _ => NonNull::new(getpwuid(getuid()))
-                .map(|pw| CString::new(cstr_to_str((*pw.as_ptr()).pw_dir.cast())).unwrap()),
+                .filter(|pw| !(*pw.as_ptr()).pw_dir.is_null())
+                .map(|pw| CStr::from_ptr((*pw.as_ptr()).pw_dir).to_owned()),
         })
         .as_deref()
     }
@@ -408,14 +410,14 @@ pub unsafe fn tmux_main(mut argc: i32, mut argv: *mut *mut u8, _env: *mut *mut u
                 c!("PWD"),
                 environ_flags::empty(),
                 "{}",
-                cwd.to_str().unwrap()
+                _b(path_bytes(&cwd))
             );
         }
         expand_paths(TMUX_CONF, &mut CFG_FILES.lock().unwrap(), 1);
 
         while let Some(opt) = getopt(argc, argv.cast(), c!("2c:CDdf:lL:NqS:T:uUvV")) {
             match opt {
-                b'2' => tty_add_features(&raw mut feat, "256", c!(":,")),
+                b'2' => tty_add_features(&raw mut feat, b"256", c!(":,")),
                 b'c' => SHELL_COMMAND = OPTARG.cast(),
                 b'D' => flags |= client_flag::NOFORK,
                 b'C' => {
@@ -433,7 +435,7 @@ pub unsafe fn tmux_main(mut argc: i32, mut argv: *mut *mut u8, _env: *mut *mut u
                     CFG_FILES
                         .lock()
                         .unwrap()
-                        .push(CString::new(cstr_to_str(OPTARG)).unwrap());
+                        .push(CStr::from_ptr(OPTARG.cast()).to_owned());
                     CFG_QUIET.store(false, atomic::Ordering::Relaxed);
                 }
                 b'V' => {
@@ -451,7 +453,7 @@ pub unsafe fn tmux_main(mut argc: i32, mut argv: *mut *mut u8, _env: *mut *mut u
                     free(path as _);
                     path = xstrdup(OPTARG.cast()).cast().as_ptr();
                 }
-                b'T' => tty_add_features(&raw mut feat, cstr_to_str(OPTARG.cast()), c!(":,")),
+                b'T' => tty_add_features(&raw mut feat, cstr_bytes(OPTARG.cast()), c!(":,")),
                 b'u' => flags |= client_flag::UTF8,
                 b'v' => log_add_level(),
                 _ => usage(),
@@ -485,13 +487,16 @@ pub unsafe fn tmux_main(mut argc: i32, mut argv: *mut *mut u8, _env: *mut *mut u
         // UTF-8, it is a safe assumption that either they are using a UTF-8
         // terminal, or if not they know that output from UTF-8-capable
         // programs may be wrong.
-        if std::env::var("TMUX").is_ok() {
+        if std::env::var_os("TMUX").is_some() {
             flags |= client_flag::UTF8;
         } else {
-            let s = std::env::var("LC_ALL")
-                .or_else(|_| std::env::var("LC_CTYPE"))
-                .or_else(|_| std::env::var("LANG"))
+            // only searched for an ASCII substring, so a lossy view is enough
+            let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+            let s = set("LC_ALL")
+                .or_else(|| set("LC_CTYPE"))
+                .or_else(|| set("LANG"))
                 .unwrap_or_default()
+                .to_string_lossy()
                 .to_ascii_lowercase();
 
             if s.contains("utf-8") || s.contains("utf8") {
@@ -521,20 +526,20 @@ pub unsafe fn tmux_main(mut argc: i32, mut argv: *mut *mut u8, _env: *mut *mut u
             "default-shell",
             false,
             "{}",
-            getshell().to_string_lossy(),
+            _b(getshell().to_bytes()),
         );
 
         // Override keys to vi if VISUAL or EDITOR are set.
-        if let Ok(s) = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")) {
-            options_set_string!(GLOBAL_OPTIONS, "editor", false, "{s}");
+        if let Some(s) = env_cstring("VISUAL").or_else(|| env_cstring("EDITOR")) {
+            let s = s.to_bytes();
+            options_set_string!(GLOBAL_OPTIONS, "editor", false, "{}", _b(s));
 
-            let s = if let Some(slash_end) = s.rfind('/') {
-                &s[slash_end + 1..]
-            } else {
-                &s
+            let s = match s.iter().rposition(|&b| b == b'/') {
+                Some(slash_end) => &s[slash_end + 1..],
+                None => s,
             };
 
-            let keys = if s.contains("vi") {
+            let keys = if s.windows(2).any(|w| w == b"vi") {
                 modekey::MODEKEY_VI
             } else {
                 modekey::MODEKEY_EMACS
@@ -548,11 +553,11 @@ pub unsafe fn tmux_main(mut argc: i32, mut argv: *mut *mut u8, _env: *mut *mut u
         // used.
         if path.is_null()
             && label.is_null()
-            && let Ok(s) = std::env::var("TMUX")
+            && let Some(s) = env_cstring("TMUX")
             && !s.is_empty()
             && s.as_bytes()[0] != b','
         {
-            let tmp: *mut u8 = xstrdup__(&s);
+            let tmp: *mut u8 = xstrdup(s.as_ptr().cast()).as_ptr();
             *tmp.add(strcspn(tmp, c!(","))) = b'\0';
             path = tmp;
         }

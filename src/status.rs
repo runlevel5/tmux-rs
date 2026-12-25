@@ -35,18 +35,14 @@ pub static mut STATUS_PROMPT_HLIST: [*mut *mut u8; PROMPT_NTYPES as usize] =
 pub static mut STATUS_PROMPT_HSIZE: [u32; PROMPT_NTYPES as usize] = [0; PROMPT_NTYPES as usize];
 
 /// Find the history file to load/save from/to.
-unsafe fn status_prompt_find_history_file() -> Option<String> {
+unsafe fn status_prompt_find_history_file() -> Option<std::path::PathBuf> {
     unsafe {
         let history_file = options_get_string_(GLOBAL_OPTIONS, "history-file");
         if *history_file == b'\0' {
             return None;
         }
         if *history_file == b'/' {
-            return Some(
-                std::ffi::CStr::from_ptr(history_file.cast())
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+            return Some(cstr_path(history_file).to_path_buf());
         }
 
         if *history_file != b'~' || *history_file.add(1) != b'/' {
@@ -55,12 +51,8 @@ unsafe fn status_prompt_find_history_file() -> Option<String> {
 
         let home = find_home()?;
 
-        let str = format_nul!("{}{}", home.to_str().unwrap(), _s(history_file.add(1)));
-        Some(
-            std::ffi::CStr::from_ptr(str.cast())
-                .to_string_lossy()
-                .into_owned(),
-        )
+        let path = format_bytes(format_args!("{}{}", _b(home.to_bytes()), _s(history_file.add(1))));
+        Some(path_from_bytes(&path).to_path_buf())
     }
 }
 
@@ -94,23 +86,22 @@ pub fn status_prompt_load_history() {
             return;
         };
 
-        log_debug!("loading history from {}", &history_file);
+        log_debug!("loading history from {}", history_file.display());
 
         let Ok(file) = std::fs::OpenOptions::new().read(true).open(&history_file) else {
-            log_debug!("{}: failed to open file", &history_file);
+            log_debug!("{}: failed to open file", history_file.display());
             return;
         };
         let reader = std::io::BufReader::new(file);
 
-        for line in reader.lines() {
-            if let Ok(line) = line {
-                let mut line_bytes = line.into_bytes();
-                line_bytes.push(b'\0');
-
-                status_prompt_add_typed_history(line_bytes.as_mut_ptr());
-            } else {
+        // lines are bytes: history entries are whatever was typed, not necessarily UTF-8
+        for line in reader.split(b'\n') {
+            let Ok(mut line_bytes) = line else {
                 break;
-            }
+            };
+            line_bytes.push(b'\0');
+
+            status_prompt_add_typed_history(line_bytes.as_mut_ptr());
         }
     }
 }
@@ -122,7 +113,7 @@ pub unsafe fn status_prompt_save_history() {
             return;
         };
 
-        log_debug!("saving history to {}", &history_file);
+        log_debug!("saving history to {}", history_file.display());
 
         let Ok(mut file) = std::fs::OpenOptions::new()
             .write(true)
@@ -130,18 +121,17 @@ pub unsafe fn status_prompt_save_history() {
             .truncate(true)
             .open(&history_file)
         else {
-            log_debug!("{}: failed to open file for writing", &history_file);
+            log_debug!("{}: failed to open file for writing", history_file.display());
             return;
         };
 
         for type_ in 0..PROMPT_NTYPES {
             for i in 0..STATUS_PROMPT_HSIZE[type_ as usize] {
-                _ = writeln!(
-                    file,
-                    "{}:{}",
+                _ = file.write_all(&format_bytes(format_args!(
+                    "{}:{}\n",
                     PROMPT_TYPE_STRINGS[type_ as usize],
                     _s(*STATUS_PROMPT_HLIST[type_ as usize].add(i as usize))
-                );
+                )));
             }
         }
     }
@@ -467,7 +457,7 @@ pub unsafe fn status_redraw(c: *mut client) -> i32 {
                     &raw mut ctx,
                     &raw mut gc,
                     width,
-                    cstr_to_str(expanded),
+                    expanded,
                     &raw mut (*sle).ranges,
                     0,
                 );
@@ -504,19 +494,18 @@ pub unsafe fn status_message_set_(
 ) {
     unsafe {
         let mut tv: timeval = zeroed();
-        let mut s = args.to_string();
+        let s = format_cstring(args);
 
         // log_debug("%s: %s", __func__, s);
 
         if c.is_null() {
-            server_add_message!("message: {}", s);
+            server_add_message!("message: {}", _s(s));
+            free_(s);
             return;
         }
 
         status_message_clear(NonNull::new_unchecked(c));
         status_push_screen(c);
-        s.push('\0');
-        let s = s.leak().as_mut_ptr().cast();
         (*c).message_string = s;
         server_add_message!("{} message: {}", _s((*c).name), _s(s));
 
@@ -641,7 +630,7 @@ pub unsafe fn status_message_redraw(c: *mut client) -> i32 {
                 &raw mut ctx,
                 &raw const gc,
                 (*c).tty.sx,
-                cstr_to_str((*c).message_string),
+                (*c).message_string,
                 null_mut(),
                 0,
             );
@@ -838,7 +827,7 @@ pub unsafe fn status_prompt_redraw(c: *mut client) -> i32 {
             memcpy__(&raw mut cursorgc, &raw const gc);
             cursorgc.attr ^= grid_attr::GRID_ATTR_REVERSE;
 
-            let mut start = format_width(cstr_to_str((*c).prompt_string));
+            let mut start = format_width((*c).prompt_string);
             if start > (*c).tty.sx {
                 start = (*c).tty.sx;
             }
@@ -861,7 +850,7 @@ pub unsafe fn status_prompt_redraw(c: *mut client) -> i32 {
                 &raw mut ctx,
                 &raw const gc,
                 start,
-                cstr_to_str((*c).prompt_string),
+                (*c).prompt_string,
                 null_mut(),
                 0,
             );
@@ -1891,7 +1880,10 @@ fn status_prompt_add_list(list: &mut Vec<String>, s: &str) {
 unsafe fn status_prompt_complete_list(s: *const u8, at_start: i32) -> Vec<String> {
     unsafe {
         let mut list = Vec::new();
-        let s = cstr_to_str(s);
+        // everything that can be completed is text, so a word that is not completes to nothing
+        let Ok(s) = CStr::from_ptr(s.cast()).to_str() else {
+            return list;
+        };
 
         let layouts: [&str; 7] = [
             "even-horizontal",
@@ -1925,7 +1917,7 @@ unsafe fn status_prompt_complete_list(s: *const u8, at_start: i32) -> Vec<String
                         break 'next;
                     }
                     let valuelen = cp.offset_from_unsigned(value);
-                    if s.len() > valuelen || !cstr_to_str(value).starts_with(s) {
+                    if s.len() > valuelen || !cstr_bytes(value).starts_with(s.as_bytes()) {
                         break 'next;
                     }
 
@@ -2050,7 +2042,7 @@ unsafe fn status_prompt_complete_list_menu(
         if size <= 1 {
             return 0;
         }
-        if (*c).tty.sy - lines < 3 {
+        if (*c).tty.sy.wrapping_sub(lines) < 3 {
             return 0;
         }
 
@@ -2061,7 +2053,7 @@ unsafe fn status_prompt_complete_list_menu(
             flag,
         })) as *mut status_prompt_menu;
 
-        let mut height = (*c).tty.sy - lines - 2;
+        let mut height = (*c).tty.sy.wrapping_sub(lines).wrapping_sub(2);
         if height > 10 {
             height = 10;
         }
@@ -2070,9 +2062,9 @@ unsafe fn status_prompt_complete_list_menu(
         }
         (*spm).start = size - height;
 
-        let menu = Box::leak(menu_create(""));
+        let menu = Box::leak(menu_create(c""));
         for i in (*spm).start..size {
-            item.name = Cow::Owned((&(*spm).list)[i as usize].to_string());
+            item.name = Cow::Owned(cstring_from_bytes((&(*spm).list)[i as usize].as_bytes().to_vec()));
             item.key = b'0' as u64 + (i as i64 - (*spm).start as i64) as u64;
             item.command = SyncCharPtr::null();
             menu_add_item(menu, Some(&item), null_mut(), c, null_mut());
@@ -2082,7 +2074,7 @@ unsafe fn status_prompt_complete_list_menu(
         let py = if options_get_number_((*(*c).session).options, "status-position") == 0 {
             lines
         } else {
-            (*c).tty.sy - 3 - height
+            (*c).tty.sy.wrapping_sub(3).wrapping_sub(height)
         };
         offset += utf8_cstrwidth((*c).prompt_string);
         if offset > 2 {
@@ -2132,11 +2124,11 @@ unsafe fn status_prompt_complete_window_menu(
         let mut list = Vec::new();
         let lines = status_line_size(c);
 
-        if (*c).tty.sy - lines < 3 {
+        if (*c).tty.sy.wrapping_sub(lines) < 3 {
             return None;
         }
 
-        let mut height = (*c).tty.sy - lines - 2;
+        let mut height = (*c).tty.sy.wrapping_sub(lines).wrapping_sub(2);
         if height > 10 {
             height = 10;
         }
@@ -2148,24 +2140,29 @@ unsafe fn status_prompt_complete_window_menu(
             flag,
         })) as *mut status_prompt_menu;
 
-        let menu = Box::leak(menu_create(""));
+        let menu = Box::leak(menu_create(c""));
         for wl in rb_foreach(&raw mut (*s).windows).map(NonNull::as_ptr) {
-            let mut tmp;
+            let tmp;
             if !word.is_null() && *word != b'\0' {
-                tmp = format!("{}", (*wl).idx);
-                if !tmp.starts_with(cstr_to_str(word)) {
+                let idx = format!("{}", (*wl).idx);
+                if !idx.as_bytes().starts_with(cstr_bytes(word)) {
                     continue;
                 }
             }
 
             if (*c).prompt_type == prompt_type::PROMPT_TYPE_WINDOW_TARGET {
-                tmp = format!("{} ({})", (*wl).idx, _s((*(*wl).window).name),);
+                tmp = format_bytes(format_args!("{} ({})", (*wl).idx, _s((*(*wl).window).name)));
                 list.push(format!("{}", (*wl).idx));
             } else {
-                tmp = format!("{}:{} ({})", (*s).name, (*wl).idx, _s((*(*wl).window).name),);
+                tmp = format_bytes(format_args!(
+                    "{}:{} ({})",
+                    (*s).name,
+                    (*wl).idx,
+                    _s((*(*wl).window).name)
+                ));
                 list.push(format!("{}:{}", (*s).name, (*wl).idx));
             }
-            item.name = Cow::Owned(tmp);
+            item.name = Cow::Owned(cstring_from_bytes(tmp));
             item.key = (b'0' as u64) + list.len() as u64 - 1;
             item.command = SyncCharPtr::null();
             menu_add_item(menu, Some(&item), null_mut(), c, null_mut());
@@ -2199,7 +2196,7 @@ unsafe fn status_prompt_complete_window_menu(
         let py = if options_get_number_((*(*c).session).options, "status-position") == 0 {
             lines
         } else {
-            (*c).tty.sy - 3 - height
+            (*c).tty.sy.wrapping_sub(3).wrapping_sub(height)
         };
         offset += utf8_cstrwidth((*c).prompt_string);
         if offset > 2 {
@@ -2288,7 +2285,9 @@ unsafe fn status_prompt_complete(c: *mut client, word: *const u8, mut offset: u3
         let mut list: Vec<String> = Vec::new();
         let copy: *mut u8;
         let mut out: Option<String> = None;
-        let word_str = cstr_to_str(word);
+        let Ok(word_str) = CStr::from_ptr(word.cast()).to_str() else {
+            return None;
+        };
 
         if *word == b'\0'
             && (*c).prompt_type != prompt_type::PROMPT_TYPE_TARGET
@@ -2345,7 +2344,7 @@ unsafe fn status_prompt_complete(c: *mut client, word: *const u8, mut offset: u3
                 } else {
                     copy = xstrdup(s).as_ptr();
                     *libc::strchr(copy, b':' as i32) = b'\0';
-                    session = session_find(cstr_to_str(copy));
+                    session = session_find(cstr_ident(copy));
                     free_(copy);
                     if session.is_null() {
                         break 'found;

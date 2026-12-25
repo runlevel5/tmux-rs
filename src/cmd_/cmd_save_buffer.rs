@@ -66,7 +66,9 @@ unsafe fn cmd_save_buffer_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_ret
     unsafe {
         let args = cmd_get_args(self_);
         let c = cmdq_get_client(item);
-        let bufname = cstr_to_str_(args_get_(args, 'b'));
+        let Ok(bufname) = paste_name_arg(item, args_get_(args, 'b')) else {
+            return cmd_retval::CMD_RETURN_ERROR;
+        };
         let evb;
 
         let pb = if let Some(bufname) = bufname {

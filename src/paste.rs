@@ -61,7 +61,8 @@ fn paste_cmp_times(a: *const paste_buffer, b: *const paste_buffer) -> cmp::Order
         let x = (*a).order;
         let y = (*b).order;
 
-        u32::cmp(&x, &y)
+        // newest first, as in C: the top of this tree is the most recent buffer
+        u32::cmp(&y, &x)
     }
 }
 
@@ -123,6 +124,28 @@ pub unsafe fn paste_get_top(name: *mut Option<&str>) -> *mut paste_buffer {
     }
 }
 
+/// Read a buffer name given as an argument.
+///
+/// Buffer names are text. One that is not valid UTF-8 is rejected with an error on `item`
+/// (later versions of tmux reject or sanitise such names too) instead of being shortened to
+/// some other name, which could read or overwrite the wrong buffer.
+pub unsafe fn paste_name_arg<'a>(item: *mut cmdq_item, name: *const u8) -> Result<Option<&'a str>, ()> {
+    unsafe {
+        let Some(name) = cstr_opt(name) else {
+            return Ok(None);
+        };
+        match name.to_str() {
+            Ok(name) => Ok(Some(name)),
+            Err(_) => {
+                if !item.is_null() {
+                    cmdq_error!(item, "invalid buffer name: {}", _b(name.to_bytes()));
+                }
+                Err(())
+            }
+        }
+    }
+}
+
 pub unsafe fn paste_get_name(name: Option<&str>) -> *mut paste_buffer {
     unsafe {
         let mut pbfind = MaybeUninit::<paste_buffer>::uninit();
@@ -161,7 +184,8 @@ pub unsafe fn paste_free(pb: NonNull<paste_buffer>) {
 
 pub unsafe fn paste_add(mut prefix: *const u8, data: *mut u8, size: usize) {
     unsafe {
-        if prefix.is_null() {
+        // buffer names are text (see paste_name_arg); a prefix that is not gets the default
+        if prefix.is_null() || CStr::from_ptr(prefix.cast()).to_str().is_err() {
             prefix = c!("buffer");
         }
 
@@ -341,5 +365,25 @@ pub unsafe fn paste_make_sample(pb: *mut paste_buffer) -> String {
             buf.extend(b"...");
         }
         string_from_utf8_lossy(buf)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_paste_cmp_times_newest_first() {
+        unsafe {
+            // only `order` is read, so only `order` is initialised
+            let mut older = MaybeUninit::<paste_buffer>::uninit();
+            let mut newer = MaybeUninit::<paste_buffer>::uninit();
+            (&raw mut (*older.as_mut_ptr()).order).write(1);
+            (&raw mut (*newer.as_mut_ptr()).order).write(2);
+            let (older, newer) = (older.as_ptr(), newer.as_ptr());
+            assert_eq!(paste_cmp_times(newer, older), cmp::Ordering::Less);
+            assert_eq!(paste_cmp_times(older, newer), cmp::Ordering::Greater);
+            assert_eq!(paste_cmp_times(older, older), cmp::Ordering::Equal);
+        }
     }
 }

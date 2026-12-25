@@ -154,9 +154,7 @@ macro_rules! format_nul {
 }
 pub(crate) use format_nul;
 pub(crate) fn format_nul_(args: std::fmt::Arguments) -> *mut u8 {
-    let mut s = args.to_string();
-    s.push('\0');
-    s.leak().as_mut_ptr()
+    crate::format_cstring(args)
 }
 
 macro_rules! xsnprintf_ {
@@ -210,10 +208,43 @@ pub(crate) unsafe fn xsnprintf__(
     }
 
     let mut adapter = WriteAdapter::new(out, len);
-    adapter.write_fmt(args)?;
-    if adapter.write(&[0])? == 0 {
+    // format to bytes first: io::Write::write_fmt would only ever see str
+    let fits = adapter.write_all(&crate::format_bytes(args)).is_ok();
+    // like C snprintf, the length returned does not count the terminating NUL
+    let length = adapter.written;
+    if !fits || adapter.write(&[0])? == 0 {
+        // Too long. C tmux aborts here; callers that ignore the error must at least never
+        // be left with an unterminated buffer.
+        if len > 0 {
+            unsafe { *out.add(len - 1) = b'\0' };
+        }
         return Err(std::io::ErrorKind::WriteZero.into());
     }
 
-    Ok(adapter.written)
+    Ok(length)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_xsnprintf_returns_length_without_nul() {
+        unsafe {
+            let mut buf = [0xffu8; 16];
+            let n = xsnprintf_!(buf.as_mut_ptr(), buf.len(), "{}-{}", "ab", 12).unwrap();
+            assert_eq!(n, 5);
+            assert_eq!(&buf[..6], b"ab-12\0");
+
+            // appending at the returned offset continues the string, as callers do
+            let m = xsnprintf_!(buf.as_mut_ptr().add(n), buf.len() - n, ",{}", "x").unwrap();
+            assert_eq!(&buf[..n + m + 1], b"ab-12,x\0");
+
+            // no room for the NUL is an error, and the buffer is still terminated
+            let mut small = [0xffu8; 3];
+            assert!(xsnprintf_!(small.as_mut_ptr(), small.len(), "{}", "abc").is_err());
+            assert_eq!(small[2], b'\0');
+            let mut small = [0xffu8; 3];
+            assert!(xsnprintf_!(small.as_mut_ptr(), small.len(), "{}", "abcdef").is_err());
+            assert_eq!(small[2], b'\0');
+        }
+    }
 }

@@ -174,34 +174,34 @@ pub unsafe fn client_connect(base: *mut event_base, path: *const u8, flags: clie
     }
 }
 
-pub unsafe fn client_exit_message() -> Cow<'static, str> {
+pub unsafe fn client_exit_message() -> Vec<u8> {
     match unsafe { CLIENT_EXITREASON } {
         client_exitreason::CLIENT_EXIT_DETACHED => {
             unsafe {
                 if !CLIENT_EXITSESSION.is_null() {
-                    return format!("detached (from session {})", _s(CLIENT_EXITSESSION),).into();
+                    return format_bytes(format_args!("detached (from session {})", _s(CLIENT_EXITSESSION)));
                 }
             }
-            "detached".into()
+            b"detached".to_vec()
         }
         client_exitreason::CLIENT_EXIT_DETACHED_HUP => {
             unsafe {
                 if !CLIENT_EXITSESSION.is_null() {
                     let tmp = CLIENT_EXITSESSION;
-                    return format!("detached and SIGHUP (from session {})", _s(tmp),).into();
+                    return format_bytes(format_args!("detached and SIGHUP (from session {})", _s(tmp)));
                 }
             }
-            "detached and SIGHUP".into()
+            b"detached and SIGHUP".to_vec()
         }
-        client_exitreason::CLIENT_EXIT_LOST_TTY => "lost tty".into(),
-        client_exitreason::CLIENT_EXIT_TERMINATED => "terminated".into(),
-        client_exitreason::CLIENT_EXIT_LOST_SERVER => "server exited unexpectedly".into(),
-        client_exitreason::CLIENT_EXIT_EXITED => "exited".into(),
-        client_exitreason::CLIENT_EXIT_SERVER_EXITED => "server exited".into(),
+        client_exitreason::CLIENT_EXIT_LOST_TTY => b"lost tty".to_vec(),
+        client_exitreason::CLIENT_EXIT_TERMINATED => b"terminated".to_vec(),
+        client_exitreason::CLIENT_EXIT_LOST_SERVER => b"server exited unexpectedly".to_vec(),
+        client_exitreason::CLIENT_EXIT_EXITED => b"exited".to_vec(),
+        client_exitreason::CLIENT_EXIT_SERVER_EXITED => b"server exited".to_vec(),
         client_exitreason::CLIENT_EXIT_MESSAGE_PROVIDED => unsafe {
-            cstr_to_str(CLIENT_EXITMESSAGE).to_string().into()
+            cstr_bytes(CLIENT_EXITMESSAGE).to_vec()
         },
-        client_exitreason::CLIENT_EXIT_NONE => "unknown reason".into(),
+        client_exitreason::CLIENT_EXIT_NONE => b"unknown reason".to_vec(),
     }
 }
 
@@ -297,8 +297,7 @@ pub unsafe extern "C-unwind" fn client_main(
         }
         CLIENT_PEER = proc_add_peer(CLIENT_PROC, fd, Some(client_dispatch), null_mut());
 
-        let cwd =
-            find_cwd().map(|e| CString::new(e.into_os_string().into_string().unwrap()).unwrap());
+        let cwd = find_cwd().map(path_into_cstring);
         let cwd = cwd.as_deref().or_else(|| find_home()).unwrap_or(c"/");
 
         ttynam = ttyname(STDIN_FILENO);
@@ -306,8 +305,7 @@ pub unsafe extern "C-unwind" fn client_main(
             ttynam = c!("");
         }
 
-        let termname = std::env::var("TERM")
-            .map_or_default(|s| CString::new(s).unwrap());
+        let termname = env_cstring("TERM").unwrap_or_default();
 
         /*
             // TODO no pledge
@@ -408,7 +406,7 @@ pub unsafe extern "C-unwind" fn client_main(
 
         if CLIENT_ATTACHED != 0 {
             if CLIENT_EXITREASON != client_exitreason::CLIENT_EXIT_NONE {
-                println!("[{}]", client_exit_message());
+                _ = std::io::stdout().write_all(&format_bytes(format_args!("[{}]\n", _b(&client_exit_message()))));
             }
 
             let ppid = getppid();
@@ -417,7 +415,7 @@ pub unsafe extern "C-unwind" fn client_main(
             }
         } else if (*&raw const CLIENT_FLAGS).intersects(client_flag::CONTROL) {
             if CLIENT_EXITREASON != client_exitreason::CLIENT_EXIT_NONE {
-                println!("%exit {}", client_exit_message());
+                _ = std::io::stdout().write_all(&format_bytes(format_args!("%exit {}\n", _b(&client_exit_message()))));
             } else {
                 println!("%exit");
             }
@@ -441,7 +439,7 @@ pub unsafe extern "C-unwind" fn client_main(
                 tcsetattr(STDOUT_FILENO, TCSAFLUSH, &raw mut saved_tio);
             }
         } else if CLIENT_EXITREASON != client_exitreason::CLIENT_EXIT_NONE {
-            eprintln!("{}", client_exit_message());
+            _ = std::io::stderr().write_all(&format_bytes(format_args!("{}\n", _b(&client_exit_message()))));
         }
 
         CLIENT_EXITVAL
@@ -565,8 +563,7 @@ unsafe fn client_exec(shell: *mut u8, shellcmd: *mut u8) {
             (*&raw const CLIENT_FLAGS).intersects(client_flag::LOGIN) as c_int,
         );
 
-        let shell_str = cstr_to_str(shell);
-        std::env::set_var("SHELL", shell_str);
+        std::env::set_var("SHELL", os_str_from_bytes(cstr_bytes(shell)));
 
         proc_clear_signals(CLIENT_PROC, 1);
 

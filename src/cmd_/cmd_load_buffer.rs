@@ -60,12 +60,12 @@ unsafe fn cmd_load_buffer_done(
             let copy = xmalloc(bsize).as_ptr();
             memcpy_(copy, bdata as _, bsize);
             let mut cause = null_mut();
-            if paste_set(
-                copy as _,
-                bsize,
-                cstr_to_str_((*cdata).name),
-                &raw mut cause,
-            ) != 0
+            let name = paste_name_arg(item, (*cdata).name);
+            if name.is_err() {
+                // reported by paste_name_arg; no buffer was made, so nothing owns the data
+                free_(copy);
+            } else if let Ok(name) = name
+                && paste_set(copy as _, bsize, name, &raw mut cause) != 0
             {
                 cmdq_error!(item, "{}", _s(cause));
                 free_(cause);

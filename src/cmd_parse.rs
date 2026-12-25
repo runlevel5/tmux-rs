@@ -107,10 +107,10 @@ pub struct cmd_parse_state<'a> {
     pub stack: tailq_head<cmd_parse_scope>,
 }
 
-pub unsafe fn cmd_parse_get_error(file: Option<&str>, line: u32, error: &str) -> CString {
+pub unsafe fn cmd_parse_get_error(file: Option<&[u8]>, line: u32, error: &str) -> CString {
     match file {
-        None => CString::new(error).unwrap(),
-        Some(file) => CString::new(format!("{file}:{line}: {error}")).unwrap(),
+        None => cstring_from_bytes(error.as_bytes().to_vec()),
+        Some(file) => cstring_from_bytes(format_bytes(format_args!("{}:{line}: {error}", _b(file)))),
     }
 }
 
@@ -130,7 +130,7 @@ pub fn cmd_parse_print_commands(pi: &cmd_parse_input, cmdlist: &cmd_list) {
             cmdq_print!(
                 pi.item,
                 "{}:{}: {}",
-                file,
+                _b(file),
                 pi.line.load(atomic::Ordering::SeqCst),
                 _s(s)
             );
@@ -206,7 +206,15 @@ pub unsafe fn cmd_parse_run_parser(
         match retval {
             Ok(Some(cmds)) => Ok(cmds),
             Ok(None) => Ok(cmd_parse_new_commands()),
-            Err(()) => Err(ps.error),
+            Err(()) => {
+                // The lexer reports its own errors. For an error in the grammar itself yacc
+                // would call yyerror("syntax error"); without this the error is a null
+                // pointer, which every caller goes on to print or free.
+                if ps.error.is_null() {
+                    yyerror_(ps, format_args!("syntax error"));
+                }
+                Err(ps.error)
+            }
         }
     }
 }
@@ -494,18 +502,18 @@ pub unsafe fn cmd_parse_from_file<'a>(
     }
 }
 
-pub unsafe fn cmd_parse_from_string(s: &str, pi: Option<&cmd_parse_input>) -> cmd_parse_result {
+pub unsafe fn cmd_parse_from_string(s: &[u8], pi: Option<&cmd_parse_input>) -> cmd_parse_result {
     unsafe {
         let input: cmd_parse_input = cmd_parse_input::default();
         let pi = pi.unwrap_or(&input);
 
         (&pi.flags).bitor_assign(cmd_parse_input_flags::CMD_PARSE_ONEGROUP);
-        cmd_parse_from_buffer(s.as_bytes(), Some(pi))
+        cmd_parse_from_buffer(s, Some(pi))
     }
 }
 
 pub unsafe fn cmd_parse_and_append(
-    s: &str,
+    s: &[u8],
     pi: Option<&cmd_parse_input>,
     c: *mut client,
     state: *mut cmdq_state,
@@ -1317,9 +1325,7 @@ unsafe fn yylex_token_escape(ps: &mut cmd_parse_state, buf: &mut Vec<u8>) -> boo
             yylex_append1(buf, ch as u8);
             return true;
         } // unicode:
-        let mut i = 0;
-        for i_ in 0..size {
-            i = i_;
+        for digit in s.iter_mut().take(size) {
             let ch = yylex_getc(ps);
             if ch == libc::EOF || ch == '\n' as i32 {
                 return false;
@@ -1328,9 +1334,10 @@ unsafe fn yylex_token_escape(ps: &mut cmd_parse_state, buf: &mut Vec<u8>) -> boo
                 yyerror!(ps, "invalid \\{} argument", type_ as u8 as char);
                 return false;
             }
-            s[i] = ch as u8;
+            *digit = ch as u8;
         }
-        s[i] = b'\0';
+        // after all `size` digits, not on top of the last one
+        s[size] = b'\0';
 
         if (size == 4 && libc::sscanf((&raw mut s).cast(), c"%4x".as_ptr(), &raw mut tmp) != 1)
             || (size == 8 && libc::sscanf((&raw mut s).cast(), c"%8x".as_ptr(), &raw mut tmp) != 1)

@@ -242,11 +242,11 @@ static TTY_FEATURES: [&tty_feature; 20] = [
     &TTY_FEATURE_USSTYLE,
 ];
 
-pub unsafe fn tty_add_features(feat: *mut i32, s: &str, separators: *const u8) {
+pub unsafe fn tty_add_features(feat: *mut i32, s: &[u8], separators: *const u8) {
     unsafe {
-        log_debug!("adding terminal features {}", s);
+        log_debug!("adding terminal features {}", _b(s));
 
-        let copy = xstrdup__(s);
+        let copy = format_nul!("{}", _b(s));
         let mut loop_ = copy;
         let mut next;
 
@@ -311,7 +311,7 @@ pub unsafe fn tty_apply_features(term: *mut tty_term, feat: i32) -> bool {
             log_debug!("applying terminal feature: {}", tf.name);
             for capability in tf.capabilities {
                 log_debug!("adding capability: {}", capability);
-                tty_term_apply(term, capability, 1);
+                tty_term_apply(term, capability.as_bytes(), 1);
             }
             (*term).flags |= tf.flags;
         }
@@ -357,7 +357,7 @@ pub unsafe fn tty_default_features(feat: *mut i32, name: *const u8, version: u32
             if version != 0 && version < e.version {
                 continue;
             }
-            tty_add_features(feat, e.features, c!(","));
+            tty_add_features(feat, e.features.as_bytes(), c!(","));
         }
     }
 }

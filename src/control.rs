@@ -346,9 +346,7 @@ pub unsafe fn control_vwrite(c: *mut client, args: std::fmt::Arguments) {
     unsafe {
         let cs = (*c).control_state;
 
-        let mut s = args.to_string();
-        s.push('\0');
-        let s: *mut u8 = s.as_mut_ptr().cast();
+        let s: *mut u8 = format_cstring(args);
 
         log_debug!(
             "{}: {}: writing line: {}",
@@ -382,9 +380,7 @@ pub unsafe fn control_write_(c: *mut client, args: std::fmt::Arguments) {
         }
 
         let cb = xcalloc_::<control_block>(1).as_ptr();
-        let mut value = args.to_string();
-        value.push('\0');
-        (*cb).line = value.leak().as_mut_ptr().cast();
+        (*cb).line = format_cstring(args);
         tailq_insert_tail::<_, discr_all_entry>(&raw mut (*cs).all_blocks, cb);
         (*cb).t = get_timer();
 
@@ -565,7 +561,7 @@ pub unsafe extern "C-unwind" fn control_read_callback(_bufev: *mut bufferevent, 
 
             let state =
                 cmdq_new_state(null_mut(), null_mut(), cmdq_state_flags::CMDQ_STATE_CONTROL);
-            let status = cmd_parse_and_append(cstr_to_str(line), None, c, state, &raw mut error);
+            let status = cmd_parse_and_append(cstr_bytes(line), None, c, state, &raw mut error);
             if status == cmd_parse_status::CMD_PARSE_ERROR {
                 cmdq_append(c, cmdq_get_callback!(control_error, error).as_ptr());
             }
@@ -643,7 +639,8 @@ pub unsafe fn control_append_data(
             if *new_data.add(i) < b' ' || *new_data.add(i) == b'\\' {
                 evbuffer_add_printf!(message, "\\{:03o}", *new_data.add(i) as i32);
             } else {
-                evbuffer_add_printf!(message, "{}", *new_data.add(i) as char);
+                // the byte itself: formatting it as a char would re-encode 0x80..=0xff
+                evbuffer_add(message, new_data.add(i).cast(), 1);
             }
         }
         window_pane_update_used_data(wp, &raw mut (*cp).offset, size);

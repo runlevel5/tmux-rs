@@ -126,10 +126,10 @@ struct mode_tree_menu {
 }
 
 static MODE_TREE_MENU_ITEMS: [menu_item; 4] = [
-    menu_item::new("Scroll Left", '<' as u64, null_mut()),
-    menu_item::new("Scroll Right", '>' as u64, null_mut()),
-    menu_item::new("", KEYC_NONE, null_mut()),
-    menu_item::new("Cancel", 'q' as u64, null_mut()),
+    menu_item::new(c"Scroll Left", '<' as u64, null_mut()),
+    menu_item::new(c"Scroll Right", '>' as u64, null_mut()),
+    menu_item::new(c"", KEYC_NONE, null_mut()),
+    menu_item::new(c"Cancel", 'q' as u64, null_mut()),
 ];
 
 unsafe fn mode_tree_find_item(mtl: *mut mode_tree_list, tag: u64) -> *mut mode_tree_item {
@@ -612,7 +612,7 @@ pub unsafe fn mode_tree_add(
     parent: *mut mode_tree_item,
     itemdata: *mut c_void,
     tag: u64,
-    name: &str,
+    name: &[u8],
     text: *const u8,
     expanded: Option<bool>,
 ) -> *mut mode_tree_item {
@@ -624,7 +624,7 @@ pub unsafe fn mode_tree_add(
         (*mti).itemdata = itemdata;
 
         (*mti).tag = tag;
-        (*mti).name = xstrdup__(name);
+        (*mti).name = format_nul!("{}", _b(name));
         if !text.is_null() {
             (*mti).text = xstrdup(text).as_ptr();
         }
@@ -789,12 +789,12 @@ pub unsafe fn mode_tree_draw(mtd: &mut mode_tree_data) {
                 if i as u32 != mtd.current {
                     screen_write_clearendofline(&raw mut ctx, 8);
                     screen_write_nputs!(&raw mut ctx, w as isize, &raw mut gc0, "{}", _s(text),);
-                    if let Some(text) = cstr_to_str_((*mti).text) {
+                    if !(*mti).text.is_null() {
                         format_draw(
                             &raw mut ctx,
                             &raw mut gc0,
                             w - width,
-                            text,
+                            (*mti).text,
                             null_mut(),
                             0,
                         );
@@ -807,7 +807,7 @@ pub unsafe fn mode_tree_draw(mtd: &mut mode_tree_data) {
                             &raw mut ctx,
                             &raw mut gc,
                             w - width,
-                            cstr_to_str((*mti).text),
+                            (*mti).text,
                             null_mut(),
                             0,
                         );
@@ -936,7 +936,7 @@ pub unsafe fn mode_tree_search_backward(mtd: *mut mode_tree_data) -> *mut mode_t
             }
 
             let Some(searchcb) = (*mtd).searchcb else {
-                if cstr_to_str((*mti).name).contains(cstr_to_str((*mtd).search)) {
+                if bytes_contains(cstr_bytes((*mti).name), cstr_bytes((*mtd).search)) {
                     return mti;
                 }
                 continue;
@@ -987,7 +987,7 @@ pub unsafe fn mode_tree_search_forward(mtd: *mut mode_tree_data) -> *mut mode_tr
             }
 
             let Some(searchcb) = (*mtd).searchcb else {
-                if cstr_to_str((*mti).name).contains(cstr_to_str((*mtd).search)) {
+                if bytes_contains(cstr_bytes((*mti).name), cstr_bytes((*mtd).search)) {
                     return mti;
                 }
                 continue;
@@ -1140,10 +1140,10 @@ pub unsafe fn mode_tree_display_menu(
         let (items, title) = if outside == 0 {
             (
                 (*mtd).menu,
-                format!("#[align=centre]{}", _s((*mti).name)),
+                cstring_from_bytes(format_bytes(format_args!("#[align=centre]{}", _s((*mti).name)))),
             )
         } else {
-            (MODE_TREE_MENU_ITEMS.as_slice(), String::new())
+            (MODE_TREE_MENU_ITEMS.as_slice(), CString::default())
         };
         let menu = Box::leak(menu_create(&title));
         menu_add_items(menu, items, null_mut(), c, null_mut());
@@ -1488,7 +1488,7 @@ pub unsafe fn mode_tree_run_command(
     c: *mut client,
     fs: *mut cmd_find_state,
     template: *const u8,
-    name: Option<&str>,
+    name: Option<&[u8]>,
 ) {
     unsafe {
         let mut error: *mut u8 = null_mut();
@@ -1496,7 +1496,7 @@ pub unsafe fn mode_tree_run_command(
         let command = cmd_template_replace(template, name, 1);
         if !command.is_null() && *command != b'\0' {
             let state = cmdq_new_state(fs, null_mut(), cmdq_state_flags::empty());
-            let status = cmd_parse_and_append(cstr_to_str(command), None, c, state, &raw mut error);
+            let status = cmd_parse_and_append(cstr_bytes(command), None, c, state, &raw mut error);
             if status == cmd_parse_status::CMD_PARSE_ERROR {
                 if !c.is_null() {
                     *error = (*error).to_ascii_uppercase();

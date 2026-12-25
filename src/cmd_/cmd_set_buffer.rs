@@ -49,7 +49,9 @@ unsafe fn cmd_set_buffer_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_retv
         let mut cause = null_mut();
         let olddata;
 
-        let mut bufname = cstr_to_str_(args_get_(args, 'b'));
+        let Ok(mut bufname) = paste_name_arg(item, args_get_(args, 'b')) else {
+            return cmd_retval::CMD_RETURN_ERROR;
+        };
         if bufname.is_none() {
             pb = null_mut();
         } else {
@@ -84,7 +86,10 @@ unsafe fn cmd_set_buffer_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_retv
                 cmdq_error!(item, "no buffer");
                 return cmd_retval::CMD_RETURN_ERROR;
             }
-            if paste_rename(bufname, cstr_to_str_(args_get_(args, 'n')), &raw mut cause) != 0 {
+            let Ok(newname) = paste_name_arg(item, args_get_(args, 'n')) else {
+                return cmd_retval::CMD_RETURN_ERROR;
+            };
+            if paste_rename(bufname, newname, &raw mut cause) != 0 {
                 cmdq_error!(item, "{}", _s(cause));
                 free_(cause);
                 return cmd_retval::CMD_RETURN_ERROR;

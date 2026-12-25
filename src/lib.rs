@@ -1183,12 +1183,13 @@ unsafe fn screen_hlimit(s: *const screen) -> u32 {
 #[repr(C)]
 #[derive(Default)]
 struct menu_item {
-    name: Cow<'static, str>,
+    /// Bytes, not text: names are expanded formats and can contain window names and so on.
+    name: Cow<'static, CStr>,
     key: key_code,
     command: SyncCharPtr,
 }
 impl menu_item {
-    const fn new(name: &'static str, key: key_code, command: *const u8) -> Self {
+    const fn new(name: &'static CStr, key: key_code, command: *const u8) -> Self {
         Self {
             name: Cow::Borrowed(name),
             key,
@@ -1199,7 +1200,7 @@ impl menu_item {
 
 #[repr(C)]
 struct menu {
-    title: String,
+    title: CString,
     items: Vec<menu_item>,
     width: u32,
 }
@@ -2055,7 +2056,7 @@ impl std::ops::BitAndAssign<cmd_parse_input_flags> for &AtomicCmdParseInputFlags
 struct cmd_parse_input<'a> {
     flags: AtomicCmdParseInputFlags,
 
-    file: Option<&'a str>,
+    file: Option<&'a [u8]>,
     line: AtomicU32, // work around borrow checker
 
     item: *mut cmdq_item,
@@ -2713,8 +2714,171 @@ impl std::fmt::Display for DisplayCStrPtr {
 
         let truncated = f.precision().is_some() || f.width().is_some();
         let s: &[u8] = unsafe { std::slice::from_raw_parts(self.0, len) };
-        write_utf8_lossy(f, s, truncated)
+        fmt_bytes(f, s, truncated)
     }
+}
+
+/// Display wrapper for a byte string that is text in some encoding, usually but not always
+/// UTF-8. See [`fmt_bytes`].
+struct DisplayBytes<'a>(&'a [u8]);
+impl std::fmt::Display for DisplayBytes<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fmt_bytes(f, self.0, false)
+    }
+}
+/// Format a byte slice with `{}`, keeping every byte when the output is bytes.
+fn _b(bytes: &[u8]) -> DisplayBytes<'_> {
+    DisplayBytes(bytes)
+}
+
+thread_local! {
+    /// The exact bytes of the string a [`fmt_bytes`] call is writing, for [`ByteSink`].
+    static RAW_DISPLAY_BYTES: std::cell::Cell<Option<(*const u8, usize)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Write a byte string through Rust's formatting machinery without losing bytes.
+///
+/// tmux strings are arbitrary bytes, but `std::fmt` can only pass `str` between a `Display`
+/// impl and its output. Valid UTF-8 is written as is. Otherwise the readable, lossy text
+/// (see [`write_utf8_lossy`]) is written, and the exact bytes are published in a thread
+/// local for the duration of that one write. A [`ByteSink`] takes the exact bytes; any other
+/// output, such as a `String`, gets the lossy text.
+///
+/// This relies on `Formatter::write_str` reaching the output directly, which holds for `{}`
+/// with any width or precision (both are handled by the caller, not by `Formatter::pad`).
+fn fmt_bytes(f: &mut std::fmt::Formatter<'_>, bytes: &[u8], truncated: bool) -> std::fmt::Result {
+    if let Ok(s) = std::str::from_utf8(bytes) {
+        return f.write_str(s);
+    }
+
+    let mut lossy = String::new();
+    write_utf8_lossy(&mut lossy, bytes, truncated)?;
+
+    // cleared by a guard so a panic inside the writer cannot leave a stale pointer behind
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            RAW_DISPLAY_BYTES.set(None);
+        }
+    }
+    let _clear = Clear;
+    RAW_DISPLAY_BYTES.set(Some((bytes.as_ptr(), bytes.len())));
+    f.write_str(&lossy)
+}
+
+/// Output for `format_args!` that keeps the exact bytes of C strings formatted with [`_s`]
+/// or [`_b`]. Everything in tmux that builds a C string or sends text to a terminal, client
+/// or pane formats into one of these, never into a `String`.
+#[derive(Default)]
+pub(crate) struct ByteSink(pub(crate) Vec<u8>);
+impl std::fmt::Write for ByteSink {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        match RAW_DISPLAY_BYTES.take() {
+            // SAFETY: set by fmt_bytes from a live slice, and only for the duration of the
+            // write_str call we are in
+            Some((ptr, len)) => self
+                .0
+                .extend_from_slice(unsafe { std::slice::from_raw_parts(ptr, len) }),
+            None => self.0.extend_from_slice(s.as_bytes()),
+        }
+        Ok(())
+    }
+}
+
+/// `format!`, but producing bytes and keeping the bytes of C string arguments intact.
+pub(crate) fn format_bytes(args: std::fmt::Arguments) -> Vec<u8> {
+    let mut sink = ByteSink::default();
+    // writing to a ByteSink cannot fail; a Display impl returning Err is a bug in that impl
+    std::fmt::write(&mut sink, args).expect("a formatting trait implementation returned an error");
+    sink.0
+}
+
+/// Read a C string that is used as an identifier: an option, command, colour, attribute,
+/// terminal feature or format key name.
+///
+/// Identifiers are ASCII, so bytes that are not valid UTF-8 cannot name anything. They give
+/// the empty string, which matches nothing, rather than a truncated prefix that might match
+/// the wrong thing. Never use this for data such as names, titles, values or paths; read
+/// those with [`cstr_bytes`].
+pub(crate) unsafe fn cstr_ident<'a>(ptr: *const u8) -> &'a str {
+    unsafe { std::str::from_utf8(cstr_bytes(ptr)).unwrap_or_default() }
+}
+
+/// Whether `needle` occurs in `haystack`. An empty needle is always found, as with `str`.
+pub(crate) fn bytes_contains(haystack: &[u8], needle: &[u8]) -> bool {
+    memchr::memmem::find(haystack, needle).is_some()
+}
+
+/// View bytes as an OS string, for the environment and for paths.
+pub(crate) fn os_str_from_bytes(bytes: &[u8]) -> &std::ffi::OsStr {
+    use std::os::unix::ffi::OsStrExt as _;
+    std::ffi::OsStr::from_bytes(bytes)
+}
+
+/// A C string pointer as `Option<&CStr>`: `None` for null.
+pub(crate) unsafe fn cstr_opt<'a>(ptr: *const u8) -> Option<&'a CStr> {
+    if ptr.is_null() {
+        None
+    } else {
+        Some(unsafe { CStr::from_ptr(ptr.cast()) })
+    }
+}
+
+/// The bytes of a C string, without the terminating NUL.
+///
+/// This is how tmux data (names, titles, option values, formats, paths) should be read: as
+/// bytes, never assuming an encoding.
+pub(crate) unsafe fn cstr_bytes<'a>(ptr: *const u8) -> &'a [u8] {
+    unsafe { std::slice::from_raw_parts(ptr, libc::strlen(ptr)) }
+}
+
+/// View bytes as a file system path. Paths on Unix are bytes, not text.
+pub(crate) fn path_from_bytes(bytes: &[u8]) -> &std::path::Path {
+    use std::os::unix::ffi::OsStrExt as _;
+    std::path::Path::new(std::ffi::OsStr::from_bytes(bytes))
+}
+
+/// View a C string as a file system path.
+pub(crate) unsafe fn cstr_path<'a>(ptr: *const u8) -> &'a std::path::Path {
+    unsafe { path_from_bytes(cstr_bytes(ptr)) }
+}
+
+/// The bytes of a path.
+pub(crate) fn path_bytes(path: &std::path::Path) -> &[u8] {
+    use std::os::unix::ffi::OsStrExt as _;
+    path.as_os_str().as_bytes()
+}
+
+/// Turn an owned path into a C string without assuming it is UTF-8.
+pub(crate) fn path_into_cstring(path: std::path::PathBuf) -> std::ffi::CString {
+    use std::os::unix::ffi::OsStringExt as _;
+    cstring_from_bytes(path.into_os_string().into_vec())
+}
+
+/// Read an environment variable as bytes. Unlike `std::env::var` this does not treat a
+/// value that is not UTF-8 as missing.
+pub(crate) fn env_cstring(name: &str) -> Option<std::ffi::CString> {
+    use std::os::unix::ffi::OsStringExt as _;
+    // the OS cannot hand us a value containing NUL
+    std::env::var_os(name).map(|value| cstring_from_bytes(value.into_vec()))
+}
+
+/// Make a `CString` from bytes, ending it at the first NUL if there is one, as C would.
+pub(crate) fn cstring_from_bytes(mut bytes: Vec<u8>) -> std::ffi::CString {
+    if let Some(nul) = bytes.iter().position(|&b| b == 0) {
+        bytes.truncate(nul);
+    }
+    std::ffi::CString::new(bytes).expect("interior NUL bytes were just removed")
+}
+
+/// Format into a new NUL-terminated C string, to be released with `free`.
+///
+/// If the output contains a NUL byte the C string ends there, as it would in C.
+pub(crate) fn format_cstring(args: std::fmt::Arguments) -> *mut u8 {
+    let mut bytes = format_bytes(args);
+    bytes.push(b'\0');
+    bytes.leak().as_mut_ptr()
 }
 
 /// Write `bytes` as text, with U+FFFD in place of each invalid UTF-8 sequence.
@@ -2745,14 +2909,6 @@ fn write_utf8_lossy(
                 }
             }
         }
-    }
-}
-
-/// The longest prefix of `bytes` that is valid UTF-8.
-fn utf8_valid_prefix(bytes: &[u8]) -> &str {
-    match std::str::from_utf8(bytes) {
-        Ok(s) => s,
-        Err(err) => std::str::from_utf8(&bytes[..err.valid_up_to()]).unwrap_or_default(),
     }
 }
 
@@ -2810,31 +2966,6 @@ pub(crate) fn i32_to_ordering(value: i32) -> std::cmp::Ordering {
         ..0 => std::cmp::Ordering::Less,
         0 => std::cmp::Ordering::Equal,
         1.. => std::cmp::Ordering::Greater,
-    }
-}
-
-/// Borrow a C string as `&str`. Panics on a null pointer; see [`cstr_to_str_`] for how
-/// bytes that are not UTF-8 are handled.
-pub(crate) unsafe fn cstr_to_str<'a>(ptr: *const u8) -> &'a str {
-    unsafe { cstr_to_str_(ptr).expect("cstr_to_str called with a null pointer") }
-}
-
-/// Borrow a C string as `&str`, or `None` for a null pointer.
-///
-/// tmux strings are arbitrary bytes that come from users and from programs running in panes,
-/// so invalid UTF-8 must never bring the server down. A borrowed `&str` cannot hold the bad
-/// bytes and cannot allocate a replacement, so the string is cut at the first invalid byte.
-/// Callers that must preserve every byte should work on the bytes instead.
-pub(crate) unsafe fn cstr_to_str_<'a>(ptr: *const u8) -> Option<&'a str> {
-    unsafe {
-        if ptr.is_null() {
-            return None;
-        }
-        let len = libc::strlen(ptr);
-
-        let bytes = std::slice::from_raw_parts(ptr.cast::<u8>(), len);
-
-        Some(utf8_valid_prefix(bytes))
     }
 }
 
@@ -2948,14 +3079,111 @@ mod utf8_boundary_tests {
     }
 
     #[test]
-    fn test_cstr_to_str_never_panics() {
+    fn test_c_string_readers() {
         unsafe {
-            assert_eq!(cstr_to_str(c"hello".as_ptr().cast()), "hello");
-            assert_eq!(cstr_to_str(c"ab\xc3".as_ptr().cast()), "ab");
-            assert_eq!(cstr_to_str(c"\xff".as_ptr().cast()), "");
-            assert_eq!(cstr_to_str(c"a\xffb".as_ptr().cast()), "a");
-            assert_eq!(cstr_to_str_(std::ptr::null()), None);
+            // data: every byte, no assumptions
+            assert_eq!(cstr_bytes(c"caf\xe9 x".as_ptr().cast()), b"caf\xe9 x");
+            assert_eq!(cstr_bytes(c"".as_ptr().cast()), b"");
+            assert_eq!(cstr_opt(std::ptr::null()), None);
+            assert_eq!(
+                cstr_opt(c"a\xff".as_ptr().cast()).map(CStr::to_bytes),
+                Some(&b"a\xff"[..])
+            );
+
+            // identifiers: text or nothing, never a shortened prefix
+            assert_eq!(cstr_ident(c"status-left".as_ptr().cast()), "status-left");
+            assert_eq!(cstr_ident(c"red\xff".as_ptr().cast()), "");
+            assert_eq!(cstr_ident(c"\xffred".as_ptr().cast()), "");
+
+            // paths and the environment are bytes
+            assert_eq!(
+                path_bytes(cstr_path(c"/tmp/caf\xe9".as_ptr().cast())),
+                b"/tmp/caf\xe9"
+            );
+            assert_eq!(
+                path_into_cstring(path_from_bytes(b"/a\xfe").to_path_buf()).as_bytes(),
+                b"/a\xfe"
+            );
         }
+        assert!(bytes_contains(b"abc#{x}", b"#{"));
+        assert!(!bytes_contains(b"abc", b"#{"));
+        assert!(bytes_contains(b"abc", b""));
+        assert!(bytes_contains(b"a\xffb", b"\xff"));
+    }
+
+    #[test]
+    fn test_format_bytes_keeps_exact_bytes() {
+        unsafe {
+            let bad = c"ab\xc3".as_ptr().cast::<u8>();
+            let latin1 = c"caf\xe9".as_ptr().cast::<u8>();
+
+            // bytes out: exactly what went in, wherever it sits in the format string
+            assert_eq!(format_bytes(format_args!("{}", _s(bad))), b"ab\xc3");
+            assert_eq!(
+                format_bytes(format_args!("<{}|{}>{}", _s(bad), 7, _s(latin1))),
+                b"<ab\xc3|7>caf\xe9"
+            );
+            assert_eq!(
+                format_bytes(format_args!("{}", _b(b"\xff\x00\xfe"))),
+                b"\xff\x00\xfe"
+            );
+            // a precision cuts bytes, like C's %.*s, even in the middle of a character
+            assert_eq!(
+                format_bytes(format_args!("{:.2}", _s(c"a\u{e9}b".as_ptr().cast::<u8>()))),
+                b"a\xc3"
+            );
+            // a width given as an argument is also a maximum length (the port of C's "%.*s");
+            // this is how unterminated buffers are formatted
+            assert_eq!(
+                format_bytes(format_args!(
+                    "{1:0$}",
+                    3,
+                    _s(c"caf\xe9 x".as_ptr().cast::<u8>())
+                )),
+                b"caf"
+            );
+            assert_eq!(
+                format_bytes(format_args!(
+                    "{1:0$}",
+                    4,
+                    _s(c"caf\xe9 x".as_ptr().cast::<u8>())
+                )),
+                b"caf\xe9"
+            );
+            assert_eq!(
+                format_bytes(format_args!("{1:0$}", 99, _s(c"ab".as_ptr().cast::<u8>()))),
+                b"ab"
+            );
+            // valid text and other argument types are untouched
+            assert_eq!(
+                format_bytes(format_args!(
+                    "{}-{:>3}-{}",
+                    _s(c"x\u{e9}".as_ptr().cast::<u8>()),
+                    5,
+                    "s"
+                )),
+                "x\u{e9}-  5-s".as_bytes()
+            );
+
+            // text out: readable, and the next byte-exact write is not confused by it
+            assert_eq!(format!("{}", _s(bad)), "ab\u{fffd}");
+            assert_eq!(format_bytes(format_args!("{}", "plain")), b"plain");
+        }
+    }
+
+    #[test]
+    fn test_format_cstring() {
+        unsafe {
+            let p = format_cstring(format_args!(
+                "{}={}",
+                "k",
+                _s(c"v\xff".as_ptr().cast::<u8>())
+            ));
+            assert_eq!(std::ffi::CStr::from_ptr(p.cast()).to_bytes(), b"k=v\xff");
+            free_(p);
+        }
+        assert_eq!(cstring_from_bytes(b"ab\0cd".to_vec()).as_bytes(), b"ab");
+        assert_eq!(cstring_from_bytes(b"\xff".to_vec()).as_bytes(), b"\xff");
     }
 
     #[test]

@@ -25,14 +25,14 @@ static WINDOW_CUSTOMIZE_DEFAULT_FORMAT: &str = concat!(
 );
 
 static WINDOW_CUSTOMIZE_MENU_ITEMS: [menu_item; 8] = [
-    menu_item::new("Select", '\r' as key_code, null_mut()),
-    menu_item::new("Expand", keyc::KEYC_RIGHT as key_code, null_mut()),
-    menu_item::new("", KEYC_NONE, null_mut()),
-    menu_item::new("Tag", 't' as key_code, null_mut()),
-    menu_item::new("Tag All", '\x14' as key_code, null_mut()),
-    menu_item::new("Tag None", 'T' as key_code, null_mut()),
-    menu_item::new("", KEYC_NONE, null_mut()),
-    menu_item::new("Cancel", 'q' as key_code, null_mut()),
+    menu_item::new(c"Select", '\r' as key_code, null_mut()),
+    menu_item::new(c"Expand", keyc::KEYC_RIGHT as key_code, null_mut()),
+    menu_item::new(c"", KEYC_NONE, null_mut()),
+    menu_item::new(c"Tag", 't' as key_code, null_mut()),
+    menu_item::new(c"Tag All", '\x14' as key_code, null_mut()),
+    menu_item::new(c"Tag None", 'T' as key_code, null_mut()),
+    menu_item::new(c"", KEYC_NONE, null_mut()),
+    menu_item::new(c"Cancel", 'q' as key_code, null_mut()),
 ];
 
 pub static WINDOW_CUSTOMIZE_MODE: window_mode = window_mode {
@@ -259,7 +259,7 @@ unsafe fn window_customize_build_array(
                 top,
                 item.cast(),
                 tag,
-                &name,
+                name.as_bytes(),
                 text,
                 None,
             );
@@ -351,7 +351,7 @@ unsafe fn window_customize_build_option(
             top,
             item.cast(),
             tag,
-            name,
+            name.as_bytes(),
             text,
             Some(false),
         );
@@ -417,7 +417,7 @@ unsafe fn window_customize_build_options(
             null_mut(),
             null_mut(),
             tag,
-            cstr_to_str(title),
+            cstr_bytes(title),
             null_mut(),
             Some(false),
         );
@@ -499,7 +499,7 @@ unsafe fn window_customize_build_keys(
             null_mut(),
             null_mut(),
             tag,
-            cstr_to_str(title),
+            cstr_bytes(title),
             null_mut(),
             Some(false),
         );
@@ -538,7 +538,7 @@ unsafe fn window_customize_build_keys(
                 top,
                 item.cast(),
                 bd as u64,
-                cstr_to_str(expanded),
+                cstr_bytes(expanded),
                 null_mut(),
                 Some(false),
             );
@@ -552,7 +552,7 @@ unsafe fn window_customize_build_keys(
                 child,
                 item.cast(),
                 tag | ((*bd).key << 3) | 1,
-                "Command",
+                b"Command",
                 text,
                 None,
             );
@@ -570,7 +570,7 @@ unsafe fn window_customize_build_keys(
                 child,
                 item.cast(),
                 tag | ((*bd).key << 3) | (1 << 1) | 1,
-                "Note",
+                b"Note",
                 text,
                 None,
             );
@@ -588,7 +588,7 @@ unsafe fn window_customize_build_keys(
                 child,
                 item.cast(),
                 tag | ((*bd).key << 3) | (2 << 1) | 1,
-                "Repeat",
+                b"Repeat",
                 flag,
                 None,
             );
@@ -840,7 +840,7 @@ unsafe fn window_customize_draw_option(
             let name = (*item).name;
             let idx = (*item).idx;
 
-            let o = options_get(&mut *(*item).oo, cstr_to_str(name));
+            let o = options_get(&mut *(*item).oo, cstr_ident(name));
             if o.is_null() {
                 return;
             }
@@ -1007,7 +1007,7 @@ unsafe fn window_customize_draw_option(
                     break 'out;
                 }
                 memcpy__(&raw mut gc, &raw const GRID_DEFAULT_CELL);
-                gc.fg = options_get_number___(&*(*item).oo, cstr_to_str(name));
+                gc.fg = options_get_number___(&*(*item).oo, cstr_ident(name));
                 if !screen_write_text!(
                     ctx,
                     cx,
@@ -1075,7 +1075,7 @@ unsafe fn window_customize_draw_option(
                 }
             };
             if !wo.is_null() && options_owner(o) != wo {
-                let parent = options_get_only(wo, cstr_to_str(name));
+                let parent = options_get_only(wo, cstr_ident(name));
                 if !parent.is_null() {
                     value = options_to_string(parent, -1, 0);
                     if !screen_write_text!(
@@ -1096,7 +1096,7 @@ unsafe fn window_customize_draw_option(
                 }
             }
             if !go.is_null() && options_owner(o) != go {
-                let parent = options_get_only(go, cstr_to_str(name));
+                let parent = options_get_only(go, cstr_ident(name));
                 if !parent.is_null() {
                     value = options_to_string(parent, -1, 0);
                     if !screen_write_text!(
@@ -1277,7 +1277,7 @@ pub unsafe fn window_customize_set_option_callback(
         let data: *mut window_customize_modedata = (*item).data.cast();
 
         let oo: *mut options = (*item).oo;
-        let name = cstr_to_str((*item).name);
+        let name = cstr_ident((*item).name);
 
         let mut idx: i32 = (*item).idx;
 
@@ -1302,15 +1302,19 @@ pub unsafe fn window_customize_set_option_callback(
                     }
                 }
             }
-            if let Err(err) = options_array_set(o, idx as u32, Some(cstr_to_str(s)), false) {
-                let mut err_msg = err.into_string().unwrap();
-                err_msg[0..=0].make_ascii_uppercase();
-                status_message_set!(c, -1, 1, false, "{err_msg}");
+            if let Err(err) = options_array_set(o, idx as u32, Some(cstr_bytes(s)), false) {
+                let mut err_msg = err.into_bytes();
+                if let Some(first) = err_msg.first_mut() {
+                    first.make_ascii_uppercase();
+                }
+                status_message_set!(c, -1, 1, false, "{}", _b(&err_msg));
             }
         } else if let Err(err) = options_from_string(oo, oe, name, s, false) {
-            let mut err_msg = err.into_string().unwrap();
-            err_msg[0..=0].make_ascii_uppercase();
-            status_message_set!(c, -1, 1, false, "{err_msg}");
+            let mut err_msg = err.into_bytes();
+            if let Some(first) = err_msg.first_mut() {
+                first.make_ascii_uppercase();
+            }
+            status_message_set!(c, -1, 1, false, "{}", _b(&err_msg));
         }
 
         options_push_changes(name);
@@ -1333,7 +1337,7 @@ pub unsafe fn window_customize_set_option(
         let idx = (*item).idx;
 
         let name_ptr = (*item).name;
-        let name = cstr_to_str((*item).name);
+        let name = cstr_ident((*item).name);
         let mut space = c!("");
         let mut fs: cmd_find_state = zeroed();
 
@@ -1476,7 +1480,7 @@ pub unsafe fn window_customize_unset_option(
             return;
         }
 
-        let o = options_get(&mut *(*item).oo, cstr_to_str((*item).name));
+        let o = options_get(&mut *(*item).oo, cstr_ident((*item).name));
         if o.is_null() {
             return;
         }
@@ -1501,7 +1505,7 @@ pub unsafe fn window_customize_reset_option(
 
         let mut oo = (*item).oo;
         while !oo.is_null() {
-            let o = options_get_only((*item).oo, cstr_to_str((*item).name));
+            let o = options_get_only((*item).oo, cstr_ident((*item).name));
             if !o.is_null() {
                 _ = options_remove_or_default(o, -1);
             }
@@ -1530,7 +1534,7 @@ pub unsafe fn window_customize_set_command_callback(
                 return 0;
             }
 
-            let cmdlist = match cmd_parse_from_string(cstr_to_str(s), None) {
+            let cmdlist = match cmd_parse_from_string(cstr_bytes(s), None) {
                 Ok(cmdlist) => cmdlist,
                 Err(pr_error) => {
                     error = pr_error;
@@ -1737,7 +1741,7 @@ pub unsafe fn window_customize_change_each(
             }
         }
         if (*item).scope != window_customize_scope::WINDOW_CUSTOMIZE_KEY {
-            options_push_changes(cstr_to_str((*item).name));
+            options_push_changes(cstr_ident((*item).name));
         }
     }
 }
@@ -1777,7 +1781,7 @@ pub unsafe fn window_customize_change_current_callback(
             }
         }
         if (*item).scope != window_customize_scope::WINDOW_CUSTOMIZE_KEY {
-            options_push_changes(cstr_to_str((*item).name));
+            options_push_changes(cstr_ident((*item).name));
         }
         mode_tree_build((*data).data);
         mode_tree_draw(&mut *(*data).data);
@@ -1848,7 +1852,7 @@ pub unsafe fn window_customize_key(
                         window_customize_set_key(c, data, item);
                     } else {
                         window_customize_set_option(c, data, item, 0, 1);
-                        options_push_changes(cstr_to_str((*item).name));
+                        options_push_changes(cstr_ident((*item).name));
                     }
                     mode_tree_build((*data).data);
                 }
@@ -1858,7 +1862,7 @@ pub unsafe fn window_customize_key(
                     || (*item).scope == window_customize_scope::WINDOW_CUSTOMIZE_KEY)
                 {
                     window_customize_set_option(c, data, item, 0, 0);
-                    options_push_changes(cstr_to_str((*item).name));
+                    options_push_changes(cstr_ident((*item).name));
                     mode_tree_build((*data).data);
                 }
             }
@@ -1867,7 +1871,7 @@ pub unsafe fn window_customize_key(
                     || (*item).scope == window_customize_scope::WINDOW_CUSTOMIZE_KEY)
                 {
                     window_customize_set_option(c, data, item, 1, 0);
-                    options_push_changes(cstr_to_str((*item).name));
+                    options_push_changes(cstr_ident((*item).name));
                     mode_tree_build((*data).data);
                 }
             }

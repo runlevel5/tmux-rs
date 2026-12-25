@@ -642,14 +642,13 @@ pub unsafe fn session_group_synchronize_to(s: *mut session) {
             return;
         }
 
-        let mut target = null_mut();
-        for target_ in tailq_foreach(&raw mut (*sg).sessions).map(std::ptr::NonNull::as_ptr) {
-            target = target_;
-            if target != s {
-                break;
-            }
-        }
-        if !target.is_null() {
+        // Another member of the group, if there is one. In C the loop variable ends up NULL
+        // when no other member exists; keeping the last one visited instead would synchronise
+        // the session with itself, which empties it.
+        let target = tailq_foreach(&raw mut (*sg).sessions)
+            .map(std::ptr::NonNull::as_ptr)
+            .find(|&target| target != s);
+        if let Some(target) = target {
             session_group_synchronize1(target, s);
         }
     }
