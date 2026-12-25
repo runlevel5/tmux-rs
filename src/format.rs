@@ -643,18 +643,11 @@ pub unsafe fn format_cb_window_stack_index(ft: *mut format_tree) -> format_table
         }
         let s = (*(*ft).wl).session;
 
-        let mut idx: u32 = 0;
-        let mut wl = null_mut();
-        for wl_ in tailq_foreach::<_, discr_sentry>(&raw mut (*s).lastw).map(NonNull::as_ptr) {
-            wl = wl_;
-            idx += 1;
-            if wl == (*ft).wl {
-                break;
-            }
-        }
-        if wl.is_null() {
-            return "0".into();
-        }
+        // 1-based position in the stack of last windows, or 0 if the window is not in it
+        let idx = tailq_foreach::<_, discr_sentry>(&raw mut (*s).lastw)
+            .map(NonNull::as_ptr)
+            .position(|wl| wl == (*ft).wl)
+            .map_or(0, |i| i + 1);
         format!("{idx}").into()
     }
 }
