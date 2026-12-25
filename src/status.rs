@@ -2042,7 +2042,7 @@ unsafe fn status_prompt_complete_list_menu(
         if size <= 1 {
             return 0;
         }
-        if (*c).tty.sy - lines < 3 {
+        if (*c).tty.sy.wrapping_sub(lines) < 3 {
             return 0;
         }
 
@@ -2124,7 +2124,7 @@ unsafe fn status_prompt_complete_window_menu(
         let mut list = Vec::new();
         let lines = status_line_size(c);
 
-        if (*c).tty.sy - lines < 3 {
+        if (*c).tty.sy.wrapping_sub(lines) < 3 {
             return None;
         }
 

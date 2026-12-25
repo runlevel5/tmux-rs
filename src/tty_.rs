@@ -704,8 +704,8 @@ pub unsafe fn tty_putc(tty: *mut tty, ch: u8) {
         if (*(*tty).term).flags.intersects(term_flags::TERM_NOAM)
             && ch >= 0x20
             && ch != 0x7f
-            && (*tty).cy == (*tty).sy - 1
-            && (*tty).cx + 1 >= (*tty).sx
+            && (*tty).cy == (*tty).sy.wrapping_sub(1)
+            && (*tty).cx.wrapping_add(1) >= (*tty).sx
         {
             return;
         }
@@ -725,7 +725,7 @@ pub unsafe fn tty_putc(tty: *mut tty, ch: u8) {
             if (*tty).cx >= (*tty).sx {
                 (*tty).cx = 1;
                 if (*tty).cy != (*tty).rlower {
-                    (*tty).cy += 1;
+                    (*tty).cy = (*tty).cy.wrapping_add(1);
                 }
 
                 // On !am terminals, force the cursor position to where
@@ -748,24 +748,26 @@ pub unsafe fn tty_putc(tty: *mut tty, ch: u8) {
 
 pub unsafe fn tty_putn(tty: *mut tty, buf: *const c_void, mut len: usize, width: u32) {
     unsafe {
+        // cx and cy are u32::MAX when the cursor position is unknown. C does unsigned
+        // arithmetic on them and relies on it wrapping, so every step here wraps too.
         if (*(*tty).term).flags.intersects(term_flags::TERM_NOAM)
-            && (*tty).cy == (*tty).sy - 1
+            && (*tty).cy == (*tty).sy.wrapping_sub(1)
             && (*tty).cx as usize + len >= (*tty).sx as usize
         {
-            len = ((*tty).sx - (*tty).cx - 1) as usize;
+            len = (*tty).sx.wrapping_sub((*tty).cx).wrapping_sub(1) as usize;
         }
 
         tty_add(tty, buf.cast(), len);
-        if (*tty).cx + width > (*tty).sx {
-            (*tty).cx = ((*tty).cx + width) - (*tty).sx;
+        if (*tty).cx.wrapping_add(width) > (*tty).sx {
+            (*tty).cx = (*tty).cx.wrapping_add(width).wrapping_sub((*tty).sx);
             if (*tty).cx <= (*tty).sx {
-                (*tty).cy += 1;
+                (*tty).cy = (*tty).cy.wrapping_add(1);
             } else {
                 (*tty).cx = u32::MAX;
                 (*tty).cy = u32::MAX;
             }
         } else {
-            (*tty).cx += width;
+            (*tty).cx = (*tty).cx.wrapping_add(width);
         }
     }
 }
@@ -2592,8 +2594,10 @@ pub unsafe fn tty_cmd_cell(tty: *mut tty, ctx: *const tty_ctx) {
         let mut r: overlay_ranges = zeroed();
         let mut vis: u32 = 0;
 
-        let px = (*ctx).xoff + (*ctx).ocx - (*ctx).wox;
-        let py = (*ctx).yoff + (*ctx).ocy - (*ctx).woy;
+        // may be left of or above the visible part of the window; C wraps and then finds
+        // the cell not visible
+        let px = (*ctx).xoff.wrapping_add((*ctx).ocx).wrapping_sub((*ctx).wox);
+        let py = (*ctx).yoff.wrapping_add((*ctx).ocy).wrapping_sub((*ctx).woy);
         if !tty_is_visible(tty, ctx, (*ctx).ocx, (*ctx).ocy, 1, 1)
             || ((*gcp).data.width == 1 && !tty_check_overlay(tty, px, py))
         {
