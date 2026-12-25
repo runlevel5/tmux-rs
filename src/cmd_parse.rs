@@ -107,10 +107,10 @@ pub struct cmd_parse_state<'a> {
     pub stack: tailq_head<cmd_parse_scope>,
 }
 
-pub unsafe fn cmd_parse_get_error(file: Option<&str>, line: u32, error: &str) -> CString {
+pub unsafe fn cmd_parse_get_error(file: Option<&[u8]>, line: u32, error: &str) -> CString {
     match file {
-        None => CString::new(error).unwrap(),
-        Some(file) => CString::new(format!("{file}:{line}: {error}")).unwrap(),
+        None => cstring_from_bytes(error.as_bytes().to_vec()),
+        Some(file) => cstring_from_bytes(format_bytes(format_args!("{}:{line}: {error}", _b(file)))),
     }
 }
 
@@ -130,7 +130,7 @@ pub fn cmd_parse_print_commands(pi: &cmd_parse_input, cmdlist: &cmd_list) {
             cmdq_print!(
                 pi.item,
                 "{}:{}: {}",
-                file,
+                _b(file),
                 pi.line.load(atomic::Ordering::SeqCst),
                 _s(s)
             );
@@ -494,18 +494,18 @@ pub unsafe fn cmd_parse_from_file<'a>(
     }
 }
 
-pub unsafe fn cmd_parse_from_string(s: &str, pi: Option<&cmd_parse_input>) -> cmd_parse_result {
+pub unsafe fn cmd_parse_from_string(s: &[u8], pi: Option<&cmd_parse_input>) -> cmd_parse_result {
     unsafe {
         let input: cmd_parse_input = cmd_parse_input::default();
         let pi = pi.unwrap_or(&input);
 
         (&pi.flags).bitor_assign(cmd_parse_input_flags::CMD_PARSE_ONEGROUP);
-        cmd_parse_from_buffer(s.as_bytes(), Some(pi))
+        cmd_parse_from_buffer(s, Some(pi))
     }
 }
 
 pub unsafe fn cmd_parse_and_append(
-    s: &str,
+    s: &[u8],
     pi: Option<&cmd_parse_input>,
     c: *mut client,
     state: *mut cmdq_state,

@@ -106,10 +106,7 @@ pub unsafe fn cmd_break_pane_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_
         (*w).latest = tc as *mut c_void;
 
         if !args_has(args, 'n') {
-            name = CString::new(default_window_name(w))
-                .unwrap()
-                .into_raw()
-                .cast();
+            name = cstring_from_bytes(default_window_name(w)).into_raw().cast();
             window_set_name(w, name);
             free_(name);
         } else {
@@ -144,7 +141,7 @@ pub unsafe fn cmd_break_pane_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_
             if template.is_null() {
                 template = c!("#{session_name}:#{window_index}.#{pane_index}");
             }
-            cp = format_single(item, cstr_to_str(template), tc, dst_s, wl, wp);
+            cp = format_single(item, template, tc, dst_s, wl, wp);
             cmdq_print!(item, "{}", _s(cp));
             free_(cp);
         }

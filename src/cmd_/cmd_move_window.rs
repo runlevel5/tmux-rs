@@ -61,10 +61,10 @@ unsafe fn cmd_move_window_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_ret
         let mut cause = null_mut();
 
         if args_has(args, 'r') {
-            if cmd_find_target(
+            if cmd_find_target_ptr(
                 &raw mut target,
                 item,
-                cstr_to_str_(tflag),
+                tflag,
                 cmd_find_type::CMD_FIND_SESSION,
                 cmd_find_flags::CMD_FIND_QUIET,
             ) != 0
@@ -78,10 +78,10 @@ unsafe fn cmd_move_window_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_ret
 
             return cmd_retval::CMD_RETURN_NORMAL;
         }
-        if cmd_find_target(
+        if cmd_find_target_ptr(
             &raw mut target,
             item,
-            cstr_to_str_(tflag),
+            tflag,
             cmd_find_type::CMD_FIND_WINDOW,
             cmd_find_flags::CMD_FIND_WINDOW_INDEX,
         ) != 0

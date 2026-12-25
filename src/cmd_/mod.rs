@@ -401,13 +401,13 @@ pub unsafe fn cmd_free_argv(argc: c_int, argv: *mut *mut u8) {
     }
 }
 
-pub unsafe fn cmd_stringify_argv(argc: c_int, argv: *mut *mut u8) -> String {
+pub unsafe fn cmd_stringify_argv(argc: c_int, argv: *mut *mut u8) -> Vec<u8> {
     unsafe {
         if argc == 0 {
-            return String::new();
+            return Vec::new();
         }
 
-        let mut buf = String::new();
+        let mut buf = Vec::new();
         for i in 0..argc {
             let s = args_escape(*argv.add(i as usize));
             log_debug!(
@@ -419,9 +419,9 @@ pub unsafe fn cmd_stringify_argv(argc: c_int, argv: *mut *mut u8) -> String {
             );
 
             if i != 0 {
-                buf.push(' ');
+                buf.push(b' ');
             }
-            buf.push_str(cstr_to_str(s));
+            buf.extend_from_slice(cstr_bytes(s));
 
             free(s as _);
         }
@@ -528,7 +528,7 @@ pub fn cmd_find(name: &str) -> Result<&'static cmd_entry, String> {
 pub unsafe fn cmd_parse(
     values: *mut args_value,
     count: c_uint,
-    file: Option<&str>,
+    file: Option<&[u8]>,
     line: c_uint,
 ) -> Result<*mut cmd, String> {
     unsafe {
@@ -537,7 +537,11 @@ pub unsafe fn cmd_parse(
         if count == 0 || (*values).type_ != args_type::ARGS_STRING {
             return Err("no command".to_string());
         }
-        let entry = cmd_find(cstr_to_str((*values).union_.string))?;
+        // command names are text; an empty name would prefix-match every command
+        let Ok(name) = CStr::from_ptr((*values).union_.string.cast()).to_str() else {
+            return Err(format!("unknown command: {}", _s((*values).union_.string)));
+        };
+        let entry = cmd_find(name)?;
 
         let args = args_parse(&entry.args, values, count, &raw mut error);
         if args.is_null() && error.is_null() {
@@ -562,9 +566,7 @@ pub unsafe fn cmd_parse(
         }));
 
         if let Some(file) = file {
-            let mut file = file.to_string();
-            file.push('\0');
-            (*cmd).file = file.leak().as_mut_ptr().cast();
+            (*cmd).file = format_cstring(format_args!("{}", _b(file)));
         }
         (*cmd).line = line;
 
@@ -868,7 +870,7 @@ pub unsafe fn cmd_mouse_pane(
 }
 
 /// Replace the first %% or %idx in template by s.
-pub unsafe fn cmd_template_replace(template: *const u8, s: Option<&str>, idx: c_int) -> *mut u8 {
+pub unsafe fn cmd_template_replace(template: *const u8, s: Option<&[u8]>, idx: c_int) -> *mut u8 {
     unsafe {
         let quote = c!("\"\\$;~");
 
@@ -899,9 +901,9 @@ pub unsafe fn cmd_template_replace(template: *const u8, s: Option<&str>, idx: c_
                         ptr = ptr.add(1);
                     }
 
-                    buf = xrealloc_(buf, len + (s.map_or_default(str::len) * 3) + 1)
+                    buf = xrealloc_(buf, len + (s.map_or_default(<[u8]>::len) * 3) + 1)
                         .as_ptr();
-                    for &c in s.unwrap_or_default().as_bytes() {
+                    for &c in s.unwrap_or_default() {
                         if quoted && !strchr(quote, c as i32).is_null() {
                             *buf.add(len) = b'\\';
                             len += 1;
@@ -931,16 +933,12 @@ mod test {
     #[test]
     fn test_template_replace() {
         unsafe {
-            let out = cmd_template_replace(c"%1".as_ptr().cast(), Some("resize-pane -D 3"), 1);
+            let out = cmd_template_replace(c"%1".as_ptr().cast(), Some(b"resize-pane -D 3"), 1);
 
-            let m = libc::strlen(b"resize-pane -D 3\0junk".as_ptr().cast());
-
-            // note the real test is that the return value is properly nul terminated
-            let n = libc::strlen(out);
-
+            // the return value must be properly nul terminated
+            let got = std::ffi::CStr::from_ptr(out.cast()).to_bytes().to_vec();
             free_(out);
-
-            assert_eq!(n, m);
+            assert_eq!(got, b"resize-pane -D 3");
         }
     }
 
@@ -948,17 +946,28 @@ mod test {
     #[test]
     fn test_template_replace_multibyte() {
         unsafe {
-            let out = cmd_template_replace(c"a %1 b".as_ptr().cast(), Some("\u{100}\u{1f600}"), 1);
+            let out = cmd_template_replace(c"a %1 b".as_ptr().cast(), Some("\u{100}\u{1f600}".as_bytes()), 1);
             let got = std::ffi::CStr::from_ptr(out.cast()).to_bytes().to_vec();
             free_(out);
             assert_eq!(got, "a \u{100}\u{1f600} b".as_bytes());
         }
     }
 
+    // the replacement is bytes: it is copied as is even when it is not UTF-8
+    #[test]
+    fn test_template_replace_non_utf8() {
+        unsafe {
+            let out = cmd_template_replace(c"x%1y".as_ptr().cast(), Some(b"caf\xe9"), 1);
+            let got = std::ffi::CStr::from_ptr(out.cast()).to_bytes().to_vec();
+            free_(out);
+            assert_eq!(got, b"xcaf\xe9y");
+        }
+    }
+
     #[test]
     fn test_template_replace_quoted() {
         unsafe {
-            let out = cmd_template_replace(c"%%%".as_ptr().cast(), Some("a\"$b"), 1);
+            let out = cmd_template_replace(c"%%%".as_ptr().cast(), Some(b"a\"$b"), 1);
             let got = std::ffi::CStr::from_ptr(out.cast()).to_bytes().to_vec();
             free_(out);
             assert_eq!(got, b"a\\\"\\$b");

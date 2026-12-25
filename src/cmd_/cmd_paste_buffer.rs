@@ -39,10 +39,9 @@ unsafe fn cmd_paste_buffer_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_re
             return cmd_retval::CMD_RETURN_ERROR;
         }
 
-        let mut bufname = None;
-        if args_has(args, 'b') {
-            bufname = Some(cstr_to_str(args_get(args, b'b')));
-        }
+        let Ok(bufname) = paste_name_arg(item, args_get(args, b'b')) else {
+            return cmd_retval::CMD_RETURN_ERROR;
+        };
 
         let pb;
         if let Some(bufname) = bufname {

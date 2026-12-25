@@ -51,18 +51,18 @@ const WINDOW_TREE_DEFAULT_KEY_FORMAT: &CStr = cstring_concat!(
 );
 
 static WINDOW_TREE_MENU_ITEMS: [menu_item; 12] = [
-    menu_item::new("Select", b'\r' as key_code, null()),
-    menu_item::new("Expand", keyc::KEYC_RIGHT as key_code, null()),
-    menu_item::new("Mark", 'm' as key_code, null()),
-    menu_item::new("", KEYC_NONE, null()),
-    menu_item::new("Tag", b't' as key_code, null()),
-    menu_item::new("Tag All", b'\x14' as key_code, null()),
-    menu_item::new("Tag None", b'T' as key_code, null()),
-    menu_item::new("", KEYC_NONE, null()),
-    menu_item::new("Kill", b'x' as key_code, null()),
-    menu_item::new("Kill Tagged", b'X' as key_code, null()),
-    menu_item::new("", KEYC_NONE, null()),
-    menu_item::new("Cancel", b'q' as key_code, null()),
+    menu_item::new(c"Select", b'\r' as key_code, null()),
+    menu_item::new(c"Expand", keyc::KEYC_RIGHT as key_code, null()),
+    menu_item::new(c"Mark", 'm' as key_code, null()),
+    menu_item::new(c"", KEYC_NONE, null()),
+    menu_item::new(c"Tag", b't' as key_code, null()),
+    menu_item::new(c"Tag All", b'\x14' as key_code, null()),
+    menu_item::new(c"Tag None", b'T' as key_code, null()),
+    menu_item::new(c"", KEYC_NONE, null()),
+    menu_item::new(c"Kill", b'x' as key_code, null()),
+    menu_item::new(c"Kill Tagged", b'X' as key_code, null()),
+    menu_item::new(c"", KEYC_NONE, null()),
+    menu_item::new(c"Cancel", b'q' as key_code, null()),
 ];
 
 pub static WINDOW_TREE_MODE: window_mode = window_mode {
@@ -227,7 +227,7 @@ unsafe fn window_tree_build_pane(
         (*item).pane = (*wp).id as i32;
 
         let text: *mut u8 =
-            format_single(null_mut(), cstr_to_str((*data.as_ptr()).format), null_mut(), s, wl, wp);
+            format_single(null_mut(), (*data.as_ptr()).format, null_mut(), s, wl, wp);
         let name = format_nul!("{idx}");
 
         mode_tree_add(
@@ -235,7 +235,7 @@ unsafe fn window_tree_build_pane(
             parent,
             item.cast(),
             wp as u64,
-            cstr_to_str(name),
+            cstr_bytes(name),
             text,
             None,
         );
@@ -248,12 +248,12 @@ unsafe fn window_tree_filter_pane(
     s: *mut session,
     wl: *mut winlink,
     wp: *mut window_pane,
-    filter: Option<&str>,
+    filter: *const u8,
 ) -> bool {
     unsafe {
-        let Some(filter) = filter else {
+        if filter.is_null() {
             return true;
-        };
+        }
 
         let cp: *mut u8 = format_single(null_mut(), filter, null_mut(), s, wl, wp);
         let result = format_true(cp);
@@ -292,7 +292,7 @@ unsafe fn window_tree_build_window(
 
             text = format_single(
                 null_mut(),
-                cstr_to_str((*data.as_ptr()).format),
+                (*data.as_ptr()).format,
                 null_mut(),
                 s,
                 wl,
@@ -310,7 +310,7 @@ unsafe fn window_tree_build_window(
                 parent,
                 item.cast(),
                 wl as u64,
-                cstr_to_str(name),
+                cstr_bytes(name),
                 text,
                 Some(expanded),
             );
@@ -322,7 +322,7 @@ unsafe fn window_tree_build_window(
                 break 'empty;
             }
             if tailq_next::<_, window_pane, discr_entry>(wp).is_null() {
-                if !window_tree_filter_pane(s, wl, wp, cstr_to_str_(filter)) {
+                if !window_tree_filter_pane(s, wl, wp, filter) {
                     break 'empty;
                 }
                 return 1;
@@ -334,7 +334,7 @@ unsafe fn window_tree_build_window(
             for wp in
                 tailq_foreach::<_, discr_entry>(&raw mut (*(*wl).window).panes).map(NonNull::as_ptr)
             {
-                if !window_tree_filter_pane(s, wl, wp, cstr_to_str_(filter)) {
+                if !window_tree_filter_pane(s, wl, wp, filter) {
                     continue;
                 }
                 l = xreallocarray_(l, n as usize + 1).as_ptr();
@@ -396,7 +396,7 @@ unsafe fn window_tree_build_session(
 
         let text = format_single(
             null_mut(),
-            cstr_to_str((*data).format),
+            (*data).format,
             null_mut(),
             s,
             null_mut(),
@@ -409,7 +409,7 @@ unsafe fn window_tree_build_session(
             null_mut(),
             item.cast(),
             s as u64,
-            &(*s).name,
+            (*s).name.as_bytes(),
             text,
             Some(expanded),
         );
@@ -949,7 +949,7 @@ unsafe fn window_tree_search(
             window_tree_type::WINDOW_TREE_NONE => return false,
             window_tree_type::WINDOW_TREE_SESSION => {
                 if let Some(s) = s {
-                    return (*s.as_ptr()).name.find(cstr_to_str(ss)).is_some();
+                    return bytes_contains((*s.as_ptr()).name.as_bytes(), cstr_bytes(ss));
                 }
             }
             window_tree_type::WINDOW_TREE_WINDOW => {
@@ -1199,7 +1199,7 @@ unsafe fn window_tree_command_each(
 
         if let Some(name) = window_tree_get_target(item, &raw mut fs) {
             let data: NonNull<window_tree_modedata> = modedata.cast();
-            mode_tree_run_command(c, &raw mut fs, (*data.as_ptr()).entered, Some(&name));
+            mode_tree_run_command(c, &raw mut fs, (*data.as_ptr()).entered, Some(name.as_bytes()));
         }
     }
 }
@@ -1576,7 +1576,7 @@ unsafe fn window_tree_key(
                 }
                 b'\r' => {
                     if let Some(name) = window_tree_get_target(item, &raw mut fs) {
-                        mode_tree_run_command(c, null_mut(), (*data).command, Some(&name));
+                        mode_tree_run_command(c, null_mut(), (*data).command, Some(name.as_bytes()));
                     }
                     finished = 1;
                 }

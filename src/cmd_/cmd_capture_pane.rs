@@ -262,11 +262,11 @@ unsafe fn cmd_capture_pane_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_re
                 free_(buf);
             }
         } else {
-            let mut bufname = None;
             let mut cause = null_mut();
-            if args_has(args, 'b') {
-                bufname = cstr_to_str_(args_get(args, b'b'));
-            }
+            let Ok(bufname) = paste_name_arg(item, args_get(args, b'b')) else {
+                free_(buf);
+                return cmd_retval::CMD_RETURN_ERROR;
+            };
 
             if paste_set(buf, len, bufname, &raw mut cause) != 0 {
                 cmdq_error!(item, "{}", _s(cause));

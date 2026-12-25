@@ -323,18 +323,51 @@ pub unsafe fn strcaseeq_(left: *const u8, right: &'static str) -> bool {
     unsafe { matches!(strcasecmp_(left, right), std::cmp::Ordering::Equal) }
 }
 
-pub unsafe fn strerror<'a>(n: c_int) -> &'a str {
-    unsafe { crate::cstr_to_str(::libc::strerror(n).cast()) }
+/// The system's message for an error number, for display.
+pub unsafe fn strerror(n: c_int) -> std::borrow::Cow<'static, str> {
+    // the text is only ever shown to the user, and may be in the locale's encoding
+    unsafe { String::from_utf8_lossy(crate::cstr_bytes(::libc::strerror(n).cast())) }
 }
 
 pub unsafe fn ttyname(fd: i32) -> *mut u8 {
     unsafe { ::libc::ttyname(fd).cast() }
 }
 
-pub(crate) fn basename(path: &str) -> &str {
-    std::path::Path::new(path)
-        .file_name()
-        .expect("TODO properly handle this case with ..")
-        .to_str()
-        .expect("should always be utf8")
+/// The last component of a path, following POSIX `basename(3)`: trailing slashes are
+/// ignored, "/" stays "/", and an empty path gives ".". Works on bytes; paths are not text.
+pub(crate) fn basename(path: &[u8]) -> &[u8] {
+    if path.is_empty() {
+        return b".";
+    }
+    let end = match path.iter().rposition(|&b| b != b'/') {
+        Some(last) => last + 1,
+        // nothing but slashes
+        None => return b"/",
+    };
+    let trimmed = &path[..end];
+    match trimmed.iter().rposition(|&b| b == b'/') {
+        Some(slash) => &trimmed[slash + 1..],
+        None => trimmed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::basename;
+
+    #[test]
+    fn test_basename() {
+        assert_eq!(basename(b"/usr/bin/vim"), b"vim");
+        assert_eq!(basename(b"vim"), b"vim");
+        assert_eq!(basename(b"/usr/lib/"), b"lib");
+        assert_eq!(basename(b"/usr//lib///"), b"lib");
+        // these used to panic
+        assert_eq!(basename(b"/"), b"/");
+        assert_eq!(basename(b"///"), b"/");
+        assert_eq!(basename(b""), b".");
+        assert_eq!(basename(b".."), b"..");
+        assert_eq!(basename(b"/a/.."), b"..");
+        // not text
+        assert_eq!(basename(b"/tmp/caf\xe9"), b"caf\xe9");
+    }
 }

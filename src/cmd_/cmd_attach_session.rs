@@ -95,7 +95,7 @@ pub unsafe fn cmd_attach_session(
         }
 
         if !cflag.is_null() {
-            cwd = format_single(item, cstr_to_str(cflag), c, s, wl, wp);
+            cwd = format_single(item, cflag, c, s, wl, wp);
             free_((*s).cwd);
             (*s).cwd = cwd;
         }
@@ -176,9 +176,12 @@ unsafe fn cmd_attach_session_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_
     unsafe {
         let args = cmd_get_args(self_);
 
+        let Ok(tflag) = cmd_find_target_text(item, args_get(args, b't'), false) else {
+            return cmd_retval::CMD_RETURN_ERROR;
+        };
         cmd_attach_session(
             item,
-            cstr_to_str_(args_get(args, b't')),
+            tflag,
             args_has(args, 'd'),
             args_has(args, 'x'),
             args_has(args, 'r'),

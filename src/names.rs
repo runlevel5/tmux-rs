@@ -108,14 +108,13 @@ pub unsafe fn check_window_name(w: *mut window) {
     }
 }
 
-pub unsafe fn default_window_name(w: *mut window) -> String {
+pub unsafe fn default_window_name(w: *mut window) -> Vec<u8> {
     unsafe {
         if (*w).active.is_null() {
-            return String::new();
+            return Vec::new();
         }
 
-        let cmd =
-            CString::new(cmd_stringify_argv((*(*w).active).argc, (*(*w).active).argv)).unwrap();
+        let cmd = cstring_from_bytes(cmd_stringify_argv((*(*w).active).argc, (*(*w).active).argv));
         if !cmd.is_empty() {
             parse_window_name(cmd.as_ptr().cast())
         } else {
@@ -143,7 +142,7 @@ unsafe fn format_window_name(w: *mut window) -> *const u8 {
     }
 }
 
-pub unsafe fn parse_window_name(in_: *const u8) -> String {
+pub unsafe fn parse_window_name(in_: *const u8) -> Vec<u8> {
     unsafe {
         let sizeof_exec: usize = 6; // sizeof "exec "
         let copy: *mut u8 = xstrdup(in_).cast().as_ptr();
@@ -178,9 +177,9 @@ pub unsafe fn parse_window_name(in_: *const u8) -> String {
         }
 
         let tmp = if *name == b'/' {
-            basename(cstr_to_str(name)).to_string()
+            basename(cstr_bytes(name)).to_vec()
         } else {
-            cstr_to_str(name).to_string()
+            cstr_bytes(name).to_vec()
         };
         free(copy as _);
         tmp

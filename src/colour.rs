@@ -154,8 +154,8 @@ pub fn colour_tostring(c: i32) -> Cow<'static, str> {
 /// Convert colour from string.
 pub fn colour_fromstring(s: &str) -> i32 {
     if s.chars().next().is_some_and(|c| c == '#') && s.len() == 7 {
-        let cp = s.trim_start_matches(|c: char| c.is_ascii_hexdigit());
-        if cp.is_empty() {
+        // from_str_radix would also accept a sign
+        if !s.bytes().skip(1).all(|b| b.is_ascii_hexdigit()) {
             return -1;
         }
 
@@ -1113,7 +1113,7 @@ pub unsafe fn colour_parse_x11(mut p: *const u8) -> i32 {
                 len = len.wrapping_sub(1);
             }
             copy = xstrndup(p, len).cast().as_ptr();
-            colour = colour_byname(cstr_to_str(copy));
+            colour = colour_byname(cstr_ident(copy));
             free(copy as _);
         }
         log_debug!(
@@ -1133,6 +1133,8 @@ mod tests {
     #[test]
     fn test_colour_fromstring_multibyte_does_not_panic() {
         assert_eq!(colour_fromstring("#ff0080"), colour_join_rgb(0xff, 0x00, 0x80));
+        assert_eq!(colour_fromstring("#+f+f+f"), -1);
+        assert_eq!(colour_fromstring("#ff008g"), -1);
         assert_eq!(colour_fromstring("colour12"), 12 | COLOUR_FLAG_256);
         assert_eq!(colour_fromstring("COLOR7"), 7 | COLOUR_FLAG_256);
         // byte offsets 5, 6 and the hex pairs all land inside a character here

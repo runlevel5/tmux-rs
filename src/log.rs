@@ -56,7 +56,11 @@ pub fn log_open(name: &CStr) {
         .read(false)
         .append(true)
         .create(true)
-        .open(format!("tmux-{}-{}.log", name.to_str().unwrap(), pid))
+        .open(crate::path_from_bytes(&crate::format_bytes(format_args!(
+            "tmux-{}-{}.log",
+            crate::_b(name.to_bytes()),
+            pid
+        ))))
     else {
         return;
     };
@@ -123,7 +127,7 @@ fn log_vwrite_rs(args: std::fmt::Arguments, prefix: &str) {
             return;
         }
 
-        let msg = CString::new(format!("{args}")).unwrap();
+        let msg = crate::cstring_from_bytes(crate::format_bytes(args));
         let mut out = null_mut();
         if stravis(
             &mut out,

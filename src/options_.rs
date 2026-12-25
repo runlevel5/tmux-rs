@@ -338,7 +338,7 @@ pub unsafe fn options_default(
 
         if (*oe).flags & OPTIONS_TABLE_IS_ARRAY != 0 {
             if (*oe).default_arr.is_null() {
-                _ = options_array_assign(o, (*oe).default_str.unwrap());
+                _ = options_array_assign(o, (*oe).default_str.unwrap().as_bytes());
                 return o;
             }
             let mut i = 0usize;
@@ -346,7 +346,7 @@ pub unsafe fn options_default(
                 _ = options_array_set(
                     o,
                     i as u32,
-                    Some(cstr_to_str(*(*oe).default_arr.add(i))),
+                    Some(cstr_bytes(*(*oe).default_arr.add(i))),
                     false,
                 );
                 i += 1;
@@ -507,7 +507,7 @@ pub unsafe fn options_array_get(o: *mut options_entry, idx: u32) -> *mut options
 pub unsafe fn options_array_set(
     o: *mut options_entry,
     idx: u32,
-    value: Option<&str>,
+    value: Option<&[u8]>,
     append: bool,
 ) -> Result<(), CString> {
     unsafe {
@@ -544,9 +544,9 @@ pub unsafe fn options_array_set(
         if OPTIONS_IS_STRING(o) {
             let mut a = options_array_item(o, idx);
             let new = if !a.is_null() && append {
-                format_nul!("{}{}", _s((*a).value.string), value)
+                format_nul!("{}{}", _s((*a).value.string), _b(value))
             } else {
-                xstrdup__(value)
+                format_nul!("{}", _b(value))
             };
 
             if a.is_null() {
@@ -561,9 +561,10 @@ pub unsafe fn options_array_set(
         if !(*o).tableentry.is_null()
             && (*(*o).tableentry).type_ == options_table_type::OPTIONS_TABLE_COLOUR
         {
-            let number = colour_fromstring(value);
+            // a colour is an ASCII name or number, so bytes that are not text cannot be one
+            let number = std::str::from_utf8(value).map_or(-1, colour_fromstring);
             if number == -1 {
-                return Err(CString::new(format!("bad colour: {value}")).unwrap());
+                return Err(cstring_from_bytes(format_bytes(format_args!("bad colour: {}", _b(value)))));
             }
             let mut a = options_array_item(o, idx);
             if a.is_null() {
@@ -580,7 +581,7 @@ pub unsafe fn options_array_set(
 }
 
 // note one difference was that this function previously could avoid allocation on error
-pub unsafe fn options_array_assign(o: *mut options_entry, s: &str) -> Result<(), CString> {
+pub unsafe fn options_array_assign(o: *mut options_entry, s: &[u8]) -> Result<(), CString> {
     unsafe {
         let mut separator = (*(*o).tableentry).separator;
         if separator.is_null() {
@@ -603,7 +604,7 @@ pub unsafe fn options_array_assign(o: *mut options_entry, s: &str) -> Result<(),
         if s.is_empty() {
             return Ok(());
         }
-        let copy = xstrdup__(s);
+        let copy = format_nul!("{}", _b(s));
         let mut string = copy;
         while let Some(next) = NonNull::new(strsep(&raw mut string, separator)) {
             let next = next.as_ptr();
@@ -620,7 +621,7 @@ pub unsafe fn options_array_assign(o: *mut options_entry, s: &str) -> Result<(),
             if i == u32::MAX {
                 break;
             }
-            if let Err(cause) = options_array_set(o, i, Some(cstr_to_str(next)), false) {
+            if let Err(cause) = options_array_set(o, i, Some(cstr_bytes(next)), false) {
                 free_(copy);
                 return Err(cause);
             }
@@ -896,9 +897,7 @@ pub unsafe fn options_set_string_(
         let mut separator = c!("");
         let value: *mut u8;
 
-        let mut s = args.to_string();
-        s.push('\0');
-        let s = s.leak().as_mut_ptr().cast();
+        let s = format_cstring(args);
 
         let mut o = options_get_only(oo, name);
         if !o.is_null() && append && OPTIONS_IS_STRING(o) {
@@ -1128,7 +1127,7 @@ pub unsafe fn options_string_to_style(
         log_debug!("{}: {} is '{}'", _s(__func__), name, _s(s));
 
         style_set(&mut (*o).style, &GRID_DEFAULT_CELL);
-        (*o).cached = cstr_to_str(s).contains("#{") as i32;
+        (*o).cached = bytes_contains(cstr_bytes(s), b"#{") as i32;
 
         if !ft.is_null() && (*o).cached == 0 {
             let expanded = format_expand(ft, s);
@@ -1155,16 +1154,16 @@ unsafe fn options_from_string_check(
             return Ok(());
         }
         if (*oe).name == "default-shell" && !checkshell_(value) {
-            return Err(CString::new(format!("not a suitable shell: {}", _s(value))).unwrap());
+            return Err(cstring_from_bytes(format_bytes(format_args!("not a suitable shell: {}", _s(value)))));
         }
         if !(*oe).pattern.is_null() && fnmatch((*oe).pattern, value, 0) != 0 {
-            return Err(CString::new(format!("value is invalid: {}", _s(value))).unwrap());
+            return Err(cstring_from_bytes(format_bytes(format_args!("value is invalid: {}", _s(value)))));
         }
         if ((*oe).flags & OPTIONS_TABLE_IS_STYLE) != 0
-            && !cstr_to_str(value).contains("#{")
+            && !bytes_contains(cstr_bytes(value), b"#{")
             && style_parse(&mut sy, &GRID_DEFAULT_CELL, value) != 0
         {
-            return Err(CString::new(format!("invalid style: {}", _s(value))).unwrap());
+            return Err(cstring_from_bytes(format_bytes(format_args!("invalid style: {}", _s(value)))));
         }
         Ok(())
     }
@@ -1183,7 +1182,7 @@ unsafe fn options_from_string_flag(
         } else if streq_(value, "0") || strcaseeq_(value, "off") || strcaseeq_(value, "no") {
             false
         } else {
-            return Err(CString::new(format!("bad value: {}", _s(value))).unwrap());
+            return Err(cstring_from_bytes(format_bytes(format_args!("bad value: {}", _s(value)))));
         };
         options_set_number(oo, name, flag as i64);
         Ok(())
@@ -1196,7 +1195,7 @@ pub unsafe fn options_find_choice(
 ) -> Result<i32, CString> {
     unsafe {
         let Some(choice) = (*oe).choices.iter().position(|&cp| streq_(value, cp)) else {
-            return Err(CString::new(format!("unknown value: {}", _s(value))).unwrap());
+            return Err(cstring_from_bytes(format_bytes(format_args!("unknown value: {}", _s(value)))));
         };
         Ok(choice as i32)
     }
@@ -1286,16 +1285,16 @@ pub unsafe fn options_from_string(
             options_table_type::OPTIONS_TABLE_KEY => {
                 key = key_string_lookup_string(value);
                 if key == KEYC_UNKNOWN {
-                    return Err(CString::new(format!("bad key: {}", _s(value))).unwrap());
+                    return Err(cstring_from_bytes(format_bytes(format_args!("bad key: {}", _s(value)))));
                 }
                 options_set_number(oo, name, key as i64);
                 return Ok(());
             }
 
             options_table_type::OPTIONS_TABLE_COLOUR => {
-                let number = colour_fromstring(cstr_to_str(value)) as i64;
+                let number = colour_fromstring(cstr_ident(value)) as i64;
                 if number == -1 {
-                    return Err(CString::new(format!("bad colour: {}", _s(value))).unwrap());
+                    return Err(cstring_from_bytes(format_bytes(format_args!("bad colour: {}", _s(value)))));
                 }
                 options_set_number(oo, name, number);
                 return Ok(());

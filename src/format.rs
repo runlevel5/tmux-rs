@@ -20,6 +20,12 @@ use crate::libc::{
 };
 use crate::*;
 use crate::options_::*;
+/// Like `format!`, but for a format value: C strings passed with `_s` keep their exact bytes.
+macro_rules! format_value {
+    ($($arg:tt)*) => {
+        format_table_type::from(format_bytes(format_args!($($arg)*)))
+    };
+}
 
 bitflags::bitflags! {
     #[repr(transparent)]
@@ -248,7 +254,8 @@ pub unsafe fn format_log1_(
             return;
         }
 
-        let s = args.to_string();
+        let s = format_bytes(args);
+        let s = _b(&s);
 
         log_debug!("{}: {}", _s(from), s);
         if !(*ft).item.is_null() && (*ft).flags.intersects(format_flags::FORMAT_VERBOSE) {
@@ -498,7 +505,7 @@ pub unsafe fn format_cb_host(_ft: *mut format_tree) -> format_table_type {
         if libc::gethostname(host.as_mut_ptr().cast(), HOST_NAME_MAX + 1) != 0 {
             "".into()
         } else {
-            format!("{}", _s(host.as_ptr().cast::<u8>())).into()
+            format_value!("{}", _s(host.as_ptr().cast::<u8>()))
         }
     }
 }
@@ -516,7 +523,7 @@ pub unsafe fn format_cb_host_short(_ft: *mut format_tree) -> format_table_type {
         if !cp.is_null() {
             *cp = b'\0';
         }
-        format!("{}", _s(&raw const host as *const u8)).into()
+        format_value!("{}", _s(&raw const host as *const u8))
     }
 }
 
@@ -550,7 +557,7 @@ pub unsafe fn format_cb_session_attached_list(ft: *mut format_tree) -> format_ta
 
         let size = EVBUFFER_LENGTH(buffer);
         let result = if size != 0 {
-            format!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>())).into()
+            format_value!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>()))
         } else {
             format_table_type::None
         };
@@ -595,7 +602,7 @@ pub unsafe fn format_cb_session_alerts(ft: *mut format_tree) -> format_table_typ
                 strlcat(alerts, c!("~"), SIZEOF_ALERTS);
             }
         }
-        format!("{}", _s(alerts)).into()
+        format_value!("{}", _s(alerts))
     }
 }
 
@@ -624,7 +631,7 @@ pub unsafe fn format_cb_session_stack(ft: *mut format_tree) -> format_table_type
             }
             strlcat(result, tmp, SIZEOF_RESULT);
         }
-        format!("{}", _s(result)).into()
+        format_value!("{}", _s(result))
     }
 }
 
@@ -675,9 +682,7 @@ pub unsafe fn format_cb_window_linked_sessions_list(ft: *mut format_tree) -> for
         let size = EVBUFFER_LENGTH(buffer);
         let mut value = format_table_type::None;
         if size != 0 {
-            value = format_table_type::String(
-                format!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>())).into(),
-            );
+            value = format_value!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>()));
         }
         evbuffer_free(buffer);
         value
@@ -725,9 +730,7 @@ pub unsafe fn format_cb_window_active_sessions_list(ft: *mut format_tree) -> for
         let size = EVBUFFER_LENGTH(buffer);
         let mut value = format_table_type::None;
         if size != 0 {
-            value = format_table_type::String(
-                format!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>())).into(),
-            );
+            value = format_value!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>()));
         }
         evbuffer_free(buffer);
         value
@@ -788,9 +791,7 @@ pub unsafe fn format_cb_window_active_clients_list(ft: *mut format_tree) -> form
         let size = EVBUFFER_LENGTH(buffer);
         let mut value = format_table_type::None;
         if size != 0 {
-            value = format_table_type::String(
-                format!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>())).into(),
-            );
+            value = format_value!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>()));
         }
         evbuffer_free(buffer);
         value
@@ -854,7 +855,7 @@ pub unsafe fn format_cb_start_path(ft: *mut format_tree) -> format_table_type {
         if (*wp).cwd.is_null() {
             return "".into();
         }
-        format!("{}", _s((*wp).cwd)).into()
+        format_value!("{}", _s((*wp).cwd))
     }
 }
 
@@ -870,8 +871,7 @@ pub unsafe fn format_cb_current_command(ft: *mut format_tree) -> format_table_ty
         let mut cmd = osdep_get_name((*wp).fd, (*wp).tty.as_ptr());
         if cmd.is_null() || *cmd == b'\0' {
             free_(cmd);
-            cmd = CString::new(cmd_stringify_argv((*wp).argc, (*wp).argv))
-                .unwrap()
+            cmd = cstring_from_bytes(cmd_stringify_argv((*wp).argc, (*wp).argv))
                 .into_raw()
                 .cast();
             if cmd.is_null() || *cmd == b'\0' {
@@ -898,7 +898,7 @@ pub unsafe fn format_cb_current_path(ft: *mut format_tree) -> format_table_type 
         if cwd.is_null() {
             return format_table_type::None;
         }
-        format!("{}", _s(cwd)).into()
+        format_value!("{}", _s(cwd))
     }
 }
 
@@ -987,7 +987,7 @@ pub unsafe fn format_cb_pane_tabs(ft: *mut format_tree) -> format_table_type {
 
         let size = EVBUFFER_LENGTH(buffer);
         let result = if size != 0 {
-            format!("{}", _s(EVBUFFER_DATA(buffer).cast::<u8>())).into()
+            format_value!("{}", _s(EVBUFFER_DATA(buffer).cast::<u8>()))
         } else {
             format_table_type::None
         };
@@ -1055,7 +1055,7 @@ pub unsafe fn format_cb_session_group_list(ft: *mut format_tree) -> format_table
 
         let size = EVBUFFER_LENGTH(buffer);
         let result = if size != 0 {
-            format!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>())).into()
+            format_value!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>()))
         } else {
             format_table_type::None
         };
@@ -1100,7 +1100,7 @@ pub unsafe fn format_cb_session_group_attached_list(ft: *mut format_tree) -> for
 
         let size = EVBUFFER_LENGTH(buffer);
         let result = if size != 0 {
-            format!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>())).into()
+            format_value!("{1:0$}", size, _s(EVBUFFER_DATA(buffer).cast::<u8>()))
         } else {
             format_table_type::None
         };
@@ -1314,7 +1314,7 @@ pub unsafe fn format_cb_mouse_status_range(ft: *mut format_tree) -> format_table
             style_range_type::STYLE_RANGE_PANE => "pane".into(),
             style_range_type::STYLE_RANGE_WINDOW => "window".into(),
             style_range_type::STYLE_RANGE_SESSION => "session".into(),
-            style_range_type::STYLE_RANGE_USER => format!("{}", _s((*sr).string.as_ptr())).into(),
+            style_range_type::STYLE_RANGE_USER => format_value!("{}", _s((*sr).string.as_ptr())),
         }
     }
 }
@@ -1420,7 +1420,7 @@ pub unsafe fn format_cb_client_discarded(ft: *mut format_tree) -> format_table_t
 pub unsafe fn format_cb_client_flags(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).c.is_null() {
-            return format!("{}", _s(server_client_get_flags((*ft).c))).into();
+            return format_value!("{}", _s(server_client_get_flags((*ft).c)));
         }
         format_table_type::None
     }
@@ -1438,7 +1438,7 @@ pub unsafe fn format_cb_client_height(ft: *mut format_tree) -> format_table_type
 pub unsafe fn format_cb_client_key_table(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).c.is_null() {
-            return format!("{}", _s((*(*(*ft).c).keytable).name)).into();
+            return format_value!("{}", _s((*(*(*ft).c).keytable).name));
         }
         format_table_type::None
     }
@@ -1459,7 +1459,7 @@ pub unsafe fn format_cb_client_last_session(ft: *mut format_tree) -> format_tabl
 pub unsafe fn format_cb_client_name(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).c.is_null() {
-            return format!("{}", _s((*(*ft).c).name)).into();
+            return format_value!("{}", _s((*(*ft).c).name));
         }
         format_table_type::None
     }
@@ -1512,7 +1512,7 @@ pub unsafe fn format_cb_client_session(ft: *mut format_tree) -> format_table_typ
 pub unsafe fn format_cb_client_termfeatures(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).c.is_null() {
-            return format!("{}", _s(tty_get_features((*(*ft).c).term_features))).into();
+            return format_value!("{}", _s(tty_get_features((*(*ft).c).term_features)));
         }
         format_table_type::None
     }
@@ -1521,7 +1521,7 @@ pub unsafe fn format_cb_client_termfeatures(ft: *mut format_tree) -> format_tabl
 pub unsafe fn format_cb_client_termname(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).c.is_null() {
-            return format!("{}", _s((*(*ft).c).term_name)).into();
+            return format_value!("{}", _s((*(*ft).c).term_name));
         }
         format_table_type::None
     }
@@ -1533,7 +1533,7 @@ pub unsafe fn format_cb_client_termtype(ft: *mut format_tree) -> format_table_ty
             if (*(*ft).c).term_type.is_null() {
                 return "".into();
             }
-            return format!("{}", _s((*(*ft).c).term_type)).into();
+            return format_value!("{}", _s((*(*ft).c).term_type));
         }
         format_table_type::None
     }
@@ -1542,7 +1542,7 @@ pub unsafe fn format_cb_client_termtype(ft: *mut format_tree) -> format_table_ty
 pub unsafe fn format_cb_client_tty(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).c.is_null() {
-            return format!("{}", _s((*(*ft).c).ttyname)).into();
+            return format_value!("{}", _s((*(*ft).c).ttyname));
         }
         format_table_type::None
     }
@@ -1567,7 +1567,7 @@ pub unsafe fn format_cb_client_user(ft: *mut format_tree) -> format_table_type {
             if uid != -1_i32 as uid_t
                 && let Some(pw) = NonNull::new(libc::getpwuid(uid))
             {
-                return format!("{}", _s((*pw.as_ptr()).pw_name)).into();
+                return format_value!("{}", _s((*pw.as_ptr()).pw_name));
             }
         }
         format_table_type::None
@@ -1606,11 +1606,11 @@ pub unsafe fn format_cb_client_written(ft: *mut format_tree) -> format_table_typ
 
 /// Callback for `config_files`.
 pub unsafe fn format_cb_config_files(_ft: *mut format_tree) -> format_table_type {
-    let mut s = String::new();
+    let mut s: Vec<u8> = Vec::new();
 
     for file in CFG_FILES.lock().unwrap().iter() {
-        s.push_str(file.to_str().expect("cfg_files invalid utf8"));
-        s.push(',');
+        s.extend_from_slice(file.to_bytes());
+        s.push(b',');
     }
 
     s.into()
@@ -2142,7 +2142,7 @@ pub unsafe fn format_cb_pane_path(ft: *mut format_tree) -> format_table_type {
             if (*(*ft).wp).base.path.is_null() {
                 return "".into();
             }
-            return format!("{}", _s((*(*ft).wp).base.path)).into();
+            return format_value!("{}", _s((*(*ft).wp).base.path));
         }
         format_table_type::None
     }
@@ -2188,7 +2188,7 @@ pub unsafe fn format_cb_pane_search_string(ft: *mut format_tree) -> format_table
             if (*(*ft).wp).searchstr.is_null() {
                 return "".into();
             }
-            return format!("{}", _s((*(*ft).wp).searchstr)).into();
+            return format_value!("{}", _s((*(*ft).wp).searchstr));
         }
         format_table_type::None
     }
@@ -2211,7 +2211,7 @@ pub unsafe fn format_cb_pane_synchronized(ft: *mut format_tree) -> format_table_
 pub unsafe fn format_cb_pane_title(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).wp.is_null() {
-            return format!("{}", _s((*(*ft).wp).base.title)).into();
+            return format_value!("{}", _s((*(*ft).wp).base.title));
         }
         format_table_type::None
     }
@@ -2231,7 +2231,7 @@ pub unsafe fn format_cb_pane_top(ft: *mut format_tree) -> format_table_type {
 pub unsafe fn format_cb_pane_tty(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).wp.is_null() {
-            return format!("{}", _s((*(*ft).wp).tty.as_ptr())).into();
+            return format_value!("{}", _s((*(*ft).wp).tty.as_ptr()));
         }
         format_table_type::None
     }
@@ -2413,7 +2413,7 @@ pub unsafe fn format_cb_session_name(ft: *mut format_tree) -> format_table_type 
 pub unsafe fn format_cb_session_path(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).s.is_null() {
-            return format!("{}", _s((*(*ft).s).cwd)).into();
+            return format_value!("{}", _s((*(*ft).s).cwd));
         }
         format_table_type::None
     }
@@ -2431,7 +2431,7 @@ pub unsafe fn format_cb_session_windows(ft: *mut format_tree) -> format_table_ty
 
 /// Callback for `socket_path`.
 pub unsafe fn format_cb_socket_path(_ft: *mut format_tree) -> format_table_type {
-    unsafe { format!("{}", _s(SOCKET_PATH)).into() }
+    unsafe { format_value!("{}", _s(SOCKET_PATH)) }
 }
 
 /// Callback for version.
@@ -2556,7 +2556,7 @@ pub unsafe fn format_cb_window_end_flag(ft: *mut format_tree) -> format_table_ty
 pub unsafe fn format_cb_window_flags(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).wl.is_null() {
-            return format!("{}", _s(window_printable_flags((*ft).wl, 1))).into();
+            return format_value!("{}", _s(window_printable_flags((*ft).wl, 1)));
         }
         format_table_type::None
     }
@@ -2655,7 +2655,7 @@ pub unsafe fn format_cb_window_marked_flag(ft: *mut format_tree) -> format_table
 pub unsafe fn format_cb_window_name(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).w.is_null() {
-            return format!("{}", _s((*(*ft).w).name)).into();
+            return format_value!("{}", _s((*(*ft).w).name));
         }
         format_table_type::None
     }
@@ -2707,7 +2707,7 @@ pub unsafe fn format_cb_window_panes(ft: *mut format_tree) -> format_table_type 
 pub unsafe fn format_cb_window_raw_flags(ft: *mut format_tree) -> format_table_type {
     unsafe {
         if !(*ft).wl.is_null() {
-            return format!("{}", _s(window_printable_flags((*ft).wl, 0))).into();
+            return format_value!("{}", _s(window_printable_flags((*ft).wl, 0)));
         }
         format_table_type::None
     }
@@ -2878,9 +2878,7 @@ pub unsafe fn format_cb_uid(_ft: *mut format_tree) -> format_table_type {
 pub unsafe fn format_cb_user(_ft: *mut format_tree) -> format_table_type {
     unsafe {
         if let Some(pw) = NonNull::new(getpwuid(getuid())) {
-            cstr_to_str((*pw.as_ptr()).pw_name.cast())
-                .to_string()
-                .into()
+            cstr_bytes((*pw.as_ptr()).pw_name.cast()).to_vec().into()
         } else {
             format_table_type::None
         }
@@ -2892,25 +2890,36 @@ pub unsafe fn format_cb_user(_ft: *mut format_tree) -> format_table_type {
 pub enum format_table_type {
     #[default]
     None,
-    String(Cow<'static, str>),
+    /// A value as bytes. Most values are text, but names, titles and paths come from users
+    /// and programs and are not necessarily UTF-8, so nothing here may assume it.
+    String(Cow<'static, [u8]>),
     Time(timeval),
 }
 
 impl From<Cow<'static, str>> for format_table_type {
     fn from(value: Cow<'static, str>) -> Self {
-        Self::String(value)
+        Self::String(match value {
+            Cow::Borrowed(s) => Cow::Borrowed(s.as_bytes()),
+            Cow::Owned(s) => Cow::Owned(s.into_bytes()),
+        })
     }
 }
 
 impl From<String> for format_table_type {
     fn from(value: String) -> Self {
-        format_table_type::String(Cow::Owned(value))
+        format_table_type::String(Cow::Owned(value.into_bytes()))
     }
 }
 
 impl From<&'static str> for format_table_type {
     fn from(value: &'static str) -> Self {
-        format_table_type::String(Cow::Borrowed(value))
+        format_table_type::String(Cow::Borrowed(value.as_bytes()))
+    }
+}
+
+impl From<Vec<u8>> for format_table_type {
+    fn from(value: Vec<u8>) -> Self {
+        format_table_type::String(Cow::Owned(value))
     }
 }
 
@@ -3139,7 +3148,7 @@ pub unsafe fn format_merge(ft: *mut format_tree, from: *mut format_tree) {
     unsafe {
         for fe in rb_foreach(&raw mut (*from).tree).map(NonNull::as_ptr) {
             if !(*fe).value.is_null() {
-                format_add!(ft, cstr_to_str((*fe).key), "{}", _s((*fe).value));
+                format_add!(ft, cstr_ident((*fe).key), "{}", _s((*fe).value));
             }
         }
     }
@@ -3201,9 +3210,9 @@ pub unsafe fn format_free(ft: *mut format_tree) {
     }
 }
 
-pub unsafe fn format_log_debug_cb(key: &str, value: &str, prefix: *mut u8) {
+pub unsafe fn format_log_debug_cb(key: &str, value: &[u8], prefix: *mut u8) {
     unsafe {
-        log_debug!("{}: {}={}", _s(prefix), key, value);
+        log_debug!("{}: {}={}", _s(prefix), key, _b(value));
     }
 }
 
@@ -3213,7 +3222,7 @@ pub unsafe fn format_log_debug(ft: *mut format_tree, prefix: *const u8) {
     }
 }
 
-pub unsafe fn format_each<T>(ft: *mut format_tree, cb: unsafe fn(&str, &str, *mut T), arg: *mut T) {
+pub unsafe fn format_each<T>(ft: *mut format_tree, cb: unsafe fn(&str, &[u8], *mut T), arg: *mut T) {
     unsafe {
         for fte in FORMAT_TABLE {
             let value = (fte.cb)(ft);
@@ -3221,7 +3230,7 @@ pub unsafe fn format_each<T>(ft: *mut format_tree, cb: unsafe fn(&str, &str, *mu
                 format_table_type::None => continue,
                 format_table_type::Time(tv) => {
                     let s = format!("{}", tv.tv_sec);
-                    cb(fte.key, &s, arg);
+                    cb(fte.key, s.as_bytes(), arg);
                 }
                 format_table_type::String(string) => {
                     cb(fte.key, &string, arg);
@@ -3232,7 +3241,7 @@ pub unsafe fn format_each<T>(ft: *mut format_tree, cb: unsafe fn(&str, &str, *mu
         for fe in rb_foreach(&raw mut (*ft).tree).map(NonNull::as_ptr) {
             if (*fe).time != 0 {
                 let s = format!("{}", (*fe).time);
-                cb(cstr_to_str((*fe).key), &s, arg);
+                cb(cstr_ident((*fe).key), s.as_bytes(), arg);
             } else {
                 if let Some(fe_cb) = (*fe).cb
                     && (*fe).value.is_null()
@@ -3240,12 +3249,12 @@ pub unsafe fn format_each<T>(ft: *mut format_tree, cb: unsafe fn(&str, &str, *mu
                     (*fe).value = match fe_cb(ft) {
                         format_table_type::None => CString::default().into_raw().cast(),
                         format_table_type::String(cow) => {
-                            CString::new(cow.into_owned()).unwrap().into_raw().cast()
+                            cstring_from_bytes(cow.into_owned()).into_raw().cast()
                         }
                         format_table_type::Time(_timeval) => unreachable!("unreachable?"),
                     }
                 }
-                cb(cstr_to_str((*fe).key), cstr_to_str((*fe).value), arg);
+                cb(cstr_ident((*fe).key), cstr_bytes((*fe).value), arg);
             }
         }
     }
@@ -3279,9 +3288,7 @@ pub unsafe fn format_add_(ft: *mut format_tree, key: &str, args: std::fmt::Argum
             _ => fe,
         };
 
-        let mut value = args.to_string();
-        value.push('\0');
-        (*fe).value = value.leak().as_mut_ptr().cast();
+        (*fe).value = format_cstring(args);
     }
 }
 
@@ -3435,21 +3442,21 @@ fn format_find(
         let mut found = null_mut();
 
         'found: {
-            let mut o = options_parse_get(GLOBAL_OPTIONS, cstr_to_str(key), &raw mut idx, 0);
+            let mut o = options_parse_get(GLOBAL_OPTIONS, cstr_ident(key), &raw mut idx, 0);
             if o.is_null() && !(*ft).wp.is_null() {
-                o = options_parse_get((*(*ft).wp).options, cstr_to_str(key), &raw mut idx, 0);
+                o = options_parse_get((*(*ft).wp).options, cstr_ident(key), &raw mut idx, 0);
             }
             if o.is_null() && !(*ft).w.is_null() {
-                o = options_parse_get((*(*ft).w).options, cstr_to_str(key), &raw mut idx, 0);
+                o = options_parse_get((*(*ft).w).options, cstr_ident(key), &raw mut idx, 0);
             }
             if o.is_null() {
-                o = options_parse_get(GLOBAL_W_OPTIONS, cstr_to_str(key), &raw mut idx, 0);
+                o = options_parse_get(GLOBAL_W_OPTIONS, cstr_ident(key), &raw mut idx, 0);
             }
             if o.is_null() && !(*ft).s.is_null() {
-                o = options_parse_get((*(*ft).s).options, cstr_to_str(key), &raw mut idx, 0);
+                o = options_parse_get((*(*ft).s).options, cstr_ident(key), &raw mut idx, 0);
             }
             if o.is_null() {
-                o = options_parse_get(GLOBAL_S_OPTIONS, cstr_to_str(key), &raw mut idx, 0);
+                o = options_parse_get(GLOBAL_S_OPTIONS, cstr_ident(key), &raw mut idx, 0);
             }
             if !o.is_null() {
                 found = options_to_string(o, idx, 1);
@@ -3460,7 +3467,7 @@ fn format_find(
                 match (fte.cb)(ft) {
                     format_table_type::Time(tv) => t = tv.tv_sec,
                     format_table_type::String(string) => {
-                        found = CString::new(string.into_owned()).unwrap().into_raw().cast();
+                        found = cstring_from_bytes(string.into_owned()).into_raw().cast();
                     }
                     format_table_type::None => found = null_mut(),
                 }
@@ -3480,7 +3487,7 @@ fn format_find(
                     (*fe).value = match cb(ft) {
                         format_table_type::None => CString::default().into_raw().cast(),
                         format_table_type::String(cow) => {
-                            CString::new(cow.into_owned()).unwrap().into_raw().cast()
+                            cstring_from_bytes(cow.into_owned()).into_raw().cast()
                         }
                         format_table_type::Time(_timeval) => unreachable!("unreachable?"),
                     };
@@ -3540,7 +3547,7 @@ fn format_find(
         let mut saved: *mut u8;
         if modifiers.intersects(format_modifiers::FORMAT_BASENAME) {
             saved = found;
-            found = xstrdup__(basename(cstr_to_str(saved)));
+            found = format_nul!("{}", _b(basename(cstr_bytes(saved))));
             free_(saved);
         }
         if modifiers.intersects(format_modifiers::FORMAT_DIRNAME) {
@@ -4528,7 +4535,7 @@ pub unsafe fn format_replace(
                 // Is this a colour?
                 if modifiers.intersects(format_modifiers::FORMAT_COLOUR) {
                     new = format_expand1(es, copy);
-                    c = colour_fromstring(cstr_to_str(new));
+                    c = colour_fromstring(cstr_ident(new));
                     value = if c == -1
                         || ({
                             c = colour_force_rgb(c);
@@ -4844,7 +4851,7 @@ pub unsafe fn format_replace(
                 format_log1!(es, __func__, "replacing with length: {}", _s(new));
             }
             if modifiers.intersects(format_modifiers::FORMAT_WIDTH) {
-                new = format_nul!("{}", format_width(cstr_to_str(value)));
+                new = format_nul!("{}", format_width(value));
                 free_(value);
                 value = new;
                 format_log1!(es, __func__, "replacing with width: {}", _s(new));
@@ -5145,7 +5152,7 @@ pub unsafe fn format_expand(ft: *mut format_tree, fmt: *const u8) -> *mut u8 {
 /// Expand a single string.
 pub unsafe fn format_single(
     item: *mut cmdq_item,
-    fmt: &str,
+    fmt: *const u8,
     c: *mut client,
     s: *mut session,
     wl: *mut winlink,
@@ -5153,9 +5160,7 @@ pub unsafe fn format_single(
 ) -> *mut u8 {
     unsafe {
         let ft = format_create_defaults(item, c, s, wl, wp);
-        let fmt = CString::new(fmt).unwrap(); // TODO shim to not have to rewrite
-                                                       // format_expand now, remove later
-        let expanded: *mut u8 = format_expand(ft, fmt.as_ptr().cast());
+        let expanded: *mut u8 = format_expand(ft, fmt);
         format_free(ft);
         expanded
     }
@@ -5164,7 +5169,7 @@ pub unsafe fn format_single(
 /// Expand a single string using state.
 pub unsafe fn format_single_from_state(
     item: *mut cmdq_item,
-    fmt: &str,
+    fmt: *const u8,
     c: *mut client,
     fs: *mut cmd_find_state,
 ) -> *mut u8 {
@@ -5176,7 +5181,7 @@ pub unsafe fn format_single_from_target(item: *mut cmdq_item, fmt: *const u8) ->
     unsafe {
         let tc = cmdq_get_target_client(item);
 
-        format_single_from_state(item, cstr_to_str(fmt), tc, cmdq_get_target(item))
+        format_single_from_state(item, fmt, tc, cmdq_get_target(item))
     }
 }
 
@@ -5455,7 +5460,7 @@ pub unsafe fn format_grid_hyperlink(
     x: u32,
     y: u32,
     s: *mut screen,
-) -> Option<String> {
+) -> Option<Vec<u8>> {
     unsafe {
         let mut uri: *const u8 = null();
         let mut gc = MaybeUninit::<grid_cell>::uninit();
@@ -5477,7 +5482,7 @@ pub unsafe fn format_grid_hyperlink(
         ) {
             return None;
         }
-        Some(cstr_to_str(uri).to_string())
+        Some(cstr_bytes(uri).to_vec())
     }
 }
 

@@ -98,9 +98,7 @@ pub unsafe fn environ_set_(
 ) {
     unsafe {
         let mut envent = environ_find(env, name);
-        let mut s = args.to_string();
-        s.push('\0');
-        let s = NonNull::new(s.leak().as_mut_ptr().cast());
+        let s = NonNull::new(format_cstring(args));
 
         if !envent.is_null() {
             (*envent).flags = flags;
@@ -206,8 +204,8 @@ pub unsafe fn environ_push(env: *mut environ) {
                 && !(*envent).flags.intersects(ENVIRON_HIDDEN)
             {
                 std::env::set_var(
-                    cstr_to_str(transmute_ptr((*envent).name)),
-                    cstr_to_str(transmute_ptr((*envent).value)),
+                    os_str_from_bytes(cstr_bytes(transmute_ptr((*envent).name))),
+                    os_str_from_bytes(cstr_bytes(transmute_ptr((*envent).value))),
                 );
             }
         }

@@ -204,10 +204,10 @@ pub unsafe fn cmd_refresh_client_clipboard(self_: *mut cmd, item: *mut cmdq_item
             }
             (*tc).flags |= client_flag::CLIPBOARDBUFFER;
         } else {
-            if cmd_find_target(
+            if cmd_find_target_ptr(
                 &raw mut fs,
                 item,
-                cstr_to_str_(p),
+                p,
                 cmd_find_type::CMD_FIND_PANE,
                 cmd_find_flags::empty(),
             ) != 0

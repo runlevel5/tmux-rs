@@ -345,12 +345,12 @@ pub unsafe fn tty_term_strip(s: *const u8) -> *mut u8 {
     }
 }
 
-pub unsafe fn tty_term_override_next(s: &str, offset: *mut usize) -> *mut u8 {
+pub unsafe fn tty_term_override_next(s: &[u8], offset: *mut usize) -> *mut u8 {
     const SIZEOF_VALUE: usize = 8192;
     static mut VALUE: [u8; 8192] = [0; 8192];
 
     unsafe {
-        let remaining = s.as_bytes().get(*offset..).unwrap_or(&[]);
+        let remaining = s.get(*offset..).unwrap_or(&[]);
 
         if remaining.is_empty() {
             return null_mut();
@@ -384,7 +384,7 @@ pub unsafe fn tty_term_override_next(s: &str, offset: *mut usize) -> *mut u8 {
     }
 }
 
-pub unsafe fn tty_term_apply(term: *mut tty_term, capabilities: &str, quiet: i32) {
+pub unsafe fn tty_term_apply(term: *mut tty_term, capabilities: &[u8], quiet: i32) {
     unsafe {
         let mut code: *mut tty_code;
         let mut offset = 0usize;
@@ -484,9 +484,9 @@ pub unsafe fn tty_term_apply_overrides(term: *mut tty_term) {
             s = (*ov).string;
 
             offset = 0;
-            first = tty_term_override_next(cstr_to_str(s), &raw mut offset);
+            first = tty_term_override_next(cstr_bytes(s), &raw mut offset);
             if !first.is_null() && fnmatch(first, (*term).name, 0) == 0 {
-                tty_term_apply(term, cstr_to_str(s.add(offset)), 0);
+                tty_term_apply(term, cstr_bytes(s.add(offset)), 0);
             }
             a = options_array_next(a);
         }
@@ -647,9 +647,9 @@ pub unsafe fn tty_term_create(
                 let s = (*ov).string;
 
                 let mut offset = 0;
-                let first = tty_term_override_next(cstr_to_str(s), &raw mut offset);
+                let first = tty_term_override_next(cstr_bytes(s), &raw mut offset);
                 if !first.is_null() && fnmatch(first, (*term).name, 0) == 0 {
-                    tty_add_features(feat, cstr_to_str(s.add(offset)), c!(":"));
+                    tty_add_features(feat, cstr_bytes(s.add(offset)), c!(":"));
                 }
                 a = options_array_next(a);
             }
@@ -680,7 +680,7 @@ pub unsafe fn tty_term_create(
             let s = tty_term_string(term, tty_code_code::TTYC_CLEAR);
             if tty_term_flag(term, tty_code_code::TTYC_XT) != 0 || &s[0..2] == b"\x1b[" {
                 (*term).flags |= term_flags::TERM_VT100LIKE;
-                tty_add_features(feat, "bpaste,focus,title", c!(","));
+                tty_add_features(feat, b"bpaste,focus,title", c!(","));
             }
 
             // Add RGB feature if terminal has RGB colours.
@@ -689,7 +689,7 @@ pub unsafe fn tty_term_create(
                 && (!tty_term_has(term, tty_code_code::TTYC_SETRGBF)
                     || !tty_term_has(term, tty_code_code::TTYC_SETRGBB))
             {
-                tty_add_features(feat, "RGB", c!(","));
+                tty_add_features(feat, b"RGB", c!(","));
             }
 
             // Apply the features and overrides again.
@@ -742,7 +742,7 @@ pub unsafe fn tty_term_read_list(
     unsafe {
         let mut tmp = [0u8; 11];
 
-        let Ok(terminfo_path) = locate(cstr_to_str(name)) else {
+        let Ok(terminfo_path) = locate(cstr_ident(name)) else {
             *cause = format_nul!("can't find terminfo database for terminal: {}", _s(name));
             return -1;
         };
@@ -765,7 +765,7 @@ pub unsafe fn tty_term_read_list(
             let s = match ent.type_ {
                 tty_code_type::None => continue,
                 tty_code_type::String => {
-                    let Some(s) = terminfo.strings.get(cstr_to_str(ent.name.as_ptr())) else {
+                    let Some(s) = terminfo.strings.get(cstr_ident(ent.name.as_ptr())) else {
                         continue;
                     };
                     v = s.to_vec();
@@ -773,14 +773,14 @@ pub unsafe fn tty_term_read_list(
                     v.as_ptr()
                 }
                 tty_code_type::Number => {
-                    let Some(n) = terminfo.numbers.get(cstr_to_str(ent.name.as_ptr())) else {
+                    let Some(n) = terminfo.numbers.get(cstr_ident(ent.name.as_ptr())) else {
                         continue;
                     };
                     _ = xsnprintf_!(&raw mut tmp as *mut u8, tmp.len(), "{}", n);
                     &raw mut tmp as *const u8
                 }
                 tty_code_type::Flag => {
-                    if !terminfo.booleans.contains(cstr_to_str(ent.name.as_ptr())) {
+                    if !terminfo.booleans.contains(cstr_ident(ent.name.as_ptr())) {
                         continue;
                     }
                     c!("1")

@@ -364,7 +364,7 @@ unsafe fn cmd_display_menu_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_re
         } else {
             xstrdup__("")
         };
-        let menu = Box::leak(menu_create(cstr_to_str(title)));
+        let menu = Box::leak(menu_create(CStr::from_ptr(title.cast())));
         free_(title);
 
         let mut i: u32 = 0;
@@ -385,7 +385,7 @@ unsafe fn cmd_display_menu_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_re
             i += 1;
 
             let menu_item: menu_item = menu_item {
-                name: Cow::Borrowed(cstr_to_str::<'static>(name)),
+                name: Cow::Borrowed(CStr::from_ptr(name.cast())),
                 key: key_string_lookup_string(key),
                 command: SyncCharPtr::from_ptr(args_string(args, i)),
             };
@@ -419,7 +419,7 @@ unsafe fn cmd_display_menu_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_re
         if !value.is_null() {
             let oe = options_get(&mut *o, "menu-border-lines");
             if let Err(cause) = options_find_choice(options_table_entry(oe), value) {
-                cmdq_error!(item, "menu-border-lines {}", cause.to_str().unwrap());
+                cmdq_error!(item, "menu-border-lines {}", _b(cause.as_bytes()));
                 return cmd_retval::CMD_RETURN_ERROR;
             }
         }
@@ -531,7 +531,7 @@ unsafe fn cmd_display_popup_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_r
             lines = match options_find_choice(options_table_entry(oe), value) {
                 Ok(ok) => ok,
                 Err(cause) => {
-                    cmdq_error!(item, "popup-border-lines {}", cause.to_str().unwrap());
+                    cmdq_error!(item, "popup-border-lines {}", _b(cause.as_bytes()));
                     return cmd_retval::CMD_RETURN_ERROR;
                 }
             };

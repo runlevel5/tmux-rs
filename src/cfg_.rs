@@ -79,7 +79,7 @@ pub fn start_cfg() {
 
         for file in CFG_FILES.lock().unwrap().iter() {
             load_cfg(
-                file.to_str().expect("cfg file isn't valid utf8"),
+                file,
                 c,
                 null_mut(),
                 null_mut(),
@@ -96,7 +96,7 @@ pub fn start_cfg() {
 }
 
 pub unsafe fn load_cfg(
-    path: &str,
+    path: &CStr,
     c: *mut client,
     item: *mut cmdq_item,
     current: *mut cmd_find_state,
@@ -108,8 +108,9 @@ pub unsafe fn load_cfg(
             *new_item = null_mut();
         }
 
-        log_debug!("loading {}", path);
-        let mut f = match std::fs::OpenOptions::new().read(true).open(path) {
+        let path = path.to_bytes();
+        log_debug!("loading {}", _b(path));
+        let mut f = match std::fs::OpenOptions::new().read(true).open(path_from_bytes(path)) {
             Ok(f) => std::io::BufReader::new(f),
             Err(err) => {
                 if matches!(err.kind(), std::io::ErrorKind::NotFound)
@@ -117,7 +118,7 @@ pub unsafe fn load_cfg(
                 {
                     return 0;
                 }
-                cfg_add_cause!("{path}: {err}");
+                cfg_add_cause!("{}: {err}", _b(path));
                 return -1;
             }
         };
@@ -149,7 +150,7 @@ pub unsafe fn load_cfg(
         } else {
             cmdq_new_state(null_mut(), null_mut(), cmdq_state_flags::empty())
         };
-        cmdq_add_format!(state, c!("current_file"), "{}", pi.file.as_ref().unwrap());
+        cmdq_add_format!(state, c!("current_file"), "{}", _b(path));
 
         let mut new_item0 = cmdq_get_command(cmdlist, state);
         if !item.is_null() {
@@ -170,7 +171,7 @@ pub unsafe fn load_cfg(
 
 pub unsafe fn load_cfg_from_buffer(
     buf: &[u8],
-    path: &str,
+    path: &[u8],
     c: *mut client,
     item: *mut cmdq_item,
     current: *mut cmd_find_state,
@@ -182,7 +183,7 @@ pub unsafe fn load_cfg_from_buffer(
             *new_item = null_mut();
         }
 
-        log_debug!("loading {}", path);
+        log_debug!("loading {}", _b(path));
 
         let mut pi: cmd_parse_input = zeroed();
         pi.flags = flags.into();
@@ -210,7 +211,7 @@ pub unsafe fn load_cfg_from_buffer(
         } else {
             cmdq_new_state(null_mut(), null_mut(), cmdq_state_flags::empty())
         };
-        cmdq_add_format!(state, c!("current_file"), "{}", pi.file.as_ref().unwrap());
+        cmdq_add_format!(state, c!("current_file"), "{}", _b(path));
 
         let mut new_item0 = cmdq_get_command(cmdlist, state);
         if !item.is_null() {
@@ -239,13 +240,13 @@ pub fn cfg_add_cause_(args: std::fmt::Arguments) {
     CFG_CAUSES
         .lock()
         .unwrap()
-        .push(CString::new(args.to_string()).unwrap());
+        .push(cstring_from_bytes(format_bytes(args)));
 }
 
 pub unsafe fn cfg_print_causes(item: *mut cmdq_item) {
     for cause in CFG_CAUSES.lock().unwrap().drain(..) {
         unsafe {
-            cmdq_print!(item, "{}", cause.to_string_lossy());
+            cmdq_print!(item, "{}", _b(cause.as_bytes()));
         }
     }
 }
@@ -260,7 +261,7 @@ pub unsafe fn cfg_show_causes(mut s: *mut session) {
 
         if !c.is_null() && (*c).flags.intersects(client_flag::CONTROL) {
             for cause in CFG_CAUSES.lock().unwrap().drain(..) {
-                control_write!(c, "%config-error {}", cause.to_string_lossy());
+                control_write!(c, "%config-error {}", _b(cause.as_bytes()));
             }
             return;
         }
@@ -288,7 +289,7 @@ pub unsafe fn cfg_show_causes(mut s: *mut session) {
             );
         }
         for cause in CFG_CAUSES.lock().unwrap().drain(..) {
-            window_copy_add!(wp, 0, "{}", cause.to_string_lossy());
+            window_copy_add!(wp, 0, "{}", _b(cause.as_bytes()));
         }
     }
 }

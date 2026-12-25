@@ -1248,9 +1248,9 @@ unsafe fn input_reply_(ictx: *mut input_ctx, args: std::fmt::Arguments) {
             return;
         }
 
-        let reply = CString::new(args.to_string()).unwrap();
-        log_debug!("input_reply: {}", _s(reply.as_ptr()));
-        bufferevent_write(bev, reply.as_ptr().cast(), strlen(reply.as_ptr().cast()));
+        let reply = format_bytes(args);
+        log_debug!("input_reply: {}", _b(&reply));
+        bufferevent_write(bev, reply.as_ptr().cast(), reply.len());
     }
 }
 

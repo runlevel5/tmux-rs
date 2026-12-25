@@ -846,14 +846,13 @@ pub unsafe fn format_draw(
     octx: *mut screen_write_ctx,
     base: *const grid_cell,
     available: c_uint,
-    expanded: &str,
+    expanded: *const u8,
     srs: *mut style_ranges,
     default_colours: c_int,
 ) {
-    let size = expanded.len() as u32;
-    let expanded = CString::new(expanded).unwrap(); // TODO FIXME extra allocation to
-                                                             // avoid rewritting rest of
-                                                             // function now
+    // the text is drawn byte by byte; it is not required to be UTF-8
+    let expanded = unsafe { std::ffi::CStr::from_ptr(expanded.cast()) };
+    let size = expanded.to_bytes().len() as u32;
     let func = "format_draw";
     let mut __func__ = c!("format_draw");
     unsafe {
@@ -1367,12 +1366,9 @@ pub unsafe fn format_draw(
 }
 
 /// Get width, taking #[] into account.
-pub unsafe fn format_width(expanded: &str) -> u32 {
+pub unsafe fn format_width(expanded: *const u8) -> u32 {
     unsafe {
-        let expanded = CString::new(expanded).unwrap(); // TODO FIXME extra allocation to
-                                                                 // avoid rewritting rest of
-                                                                 // function now
-        let mut cp: *const u8 = expanded.as_ptr().cast();
+        let mut cp: *const u8 = expanded;
 
         let mut n: u32 = 0;
         let mut leading_width: u32 = 0;
@@ -1510,7 +1506,7 @@ pub unsafe fn format_trim_right(expanded: *const u8, limit: u32) -> *mut u8 {
 
         let mut cp = expanded;
 
-        let total_width: u32 = format_width(cstr_to_str(expanded));
+        let total_width: u32 = format_width(expanded);
         if total_width <= limit {
             return xstrdup(expanded).as_ptr();
         }
@@ -1592,11 +1588,13 @@ mod tests {
     #[test]
     fn test_format_width() {
         unsafe {
-            assert_eq!(format_width("abc"), 3);
-            assert_eq!(format_width("a#[fg=red]b"), 2);
+            assert_eq!(format_width(c!("abc")), 3);
+            assert_eq!(format_width(c!("a#[fg=red]b")), 2);
             if crate::test_support::utf8_locale() {
                 // one narrow and one wide character
-                assert_eq!(format_width("a\u{e9}\u{4e16}"), 4);
+                assert_eq!(format_width(c!("a\u{e9}\u{4e16}")), 4);
+                // a byte that is not UTF-8 is skipped, not a reason to stop or panic
+                assert_eq!(format_width(c"a\xffb".as_ptr().cast()), 2);
             }
         }
     }

@@ -636,7 +636,7 @@ pub unsafe fn key_bindings_init() {
 
     unsafe {
         for default in DEFAULTS {
-            match cmd_parse_from_string(default, None) {
+            match cmd_parse_from_string(default.as_bytes(), None) {
                 Err(error) => {
                     log_debug!("{}", _s(error));
                     fatalx_!("bad default key: {}", default);

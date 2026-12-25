@@ -83,12 +83,13 @@ pub unsafe fn menu_add_item(
             return;
         }
 
+        let name = &item.as_ref().unwrap().name;
         let s0 = if !fs.is_null() {
-            format_single_from_state(qitem, &item.as_ref().unwrap().name, c, fs)
+            format_single_from_state(qitem, name.as_ptr().cast(), c, fs)
         } else {
             format_single(
                 qitem,
-                &item.as_ref().unwrap().name,
+                name.as_ptr().cast(),
                 c,
                 null_mut(),
                 null_mut(),
@@ -122,16 +123,16 @@ pub unsafe fn menu_add_item(
             c!("")
         };
         let trimmed = format_trim_right(s0, max_width);
-        let name: String = if !key.is_null() {
-            format!(
+        let name = cstring_from_bytes(if !key.is_null() {
+            format_bytes(format_args!(
                 "{}{}#[default] #[align=right]({})",
                 _s(trimmed),
                 _s(suffix),
                 _s(key),
-            )
+            ))
         } else {
-            format!("{}{}", _s(trimmed), _s(suffix))
-        };
+            format_bytes(format_args!("{}{}", _s(trimmed), _s(suffix)))
+        });
         free_(trimmed);
 
         let new_item = (*menu).items.last_mut().unwrap();
@@ -142,9 +143,9 @@ pub unsafe fn menu_add_item(
         let cmd: *const u8 = item.as_ref().unwrap().command.as_ptr();
         let s1: *mut u8 = if !cmd.is_null() {
             if !fs.is_null() {
-                format_single_from_state(qitem, cstr_to_str(cmd), c, fs)
+                format_single_from_state(qitem, cmd, c, fs)
             } else {
-                format_single(qitem, cstr_to_str(cmd), c, null_mut(), null_mut(), null_mut())
+                format_single(qitem, cmd, c, null_mut(), null_mut(), null_mut())
             }
         } else {
             null_mut()
@@ -152,8 +153,8 @@ pub unsafe fn menu_add_item(
         new_item.command = SyncCharPtr::from_ptr(s1);
         new_item.key = item.as_ref().unwrap().key;
 
-        let mut width = format_width(&new_item.name);
-        if new_item.name.starts_with('-') {
+        let mut width = format_width(new_item.name.as_ptr().cast());
+        if new_item.name.to_bytes().starts_with(b"-") {
             width -= 1;
         }
         if width > (*menu).width {
@@ -162,11 +163,11 @@ pub unsafe fn menu_add_item(
     }
 }
 
-pub fn menu_create(title: &str) -> Box<menu> {
+pub fn menu_create(title: &CStr) -> Box<menu> {
     Box::new(menu {
-        title: title.to_string(),
+        title: title.to_owned(),
         items: Vec::new(),
-        width: unsafe { format_width(title) },
+        width: unsafe { format_width(title.as_ptr().cast()) },
     })
 }
 
@@ -176,9 +177,8 @@ pub unsafe fn menu_free(menu: *mut menu) {
             drop(item.name);
             free_(item.command.as_ptr().cast_mut());
         }
-        (*menu).items = Vec::new();
-        (*menu).title = String::new();
-        free_(menu);
+        // menus are created with Box::new, so let Box release the title and the list
+        drop(Box::from_raw(menu));
     }
 }
 
@@ -350,7 +350,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
             }
             for i in 0..count {
                 let name = &(&mut (*menu).items)[i].name;
-                if name.is_empty() || name.starts_with('-') {
+                if name.is_empty() || name.to_bytes().starts_with(b"-") {
                     continue;
                 }
                 if (*event).key == (&(*menu).items)[i].key {
@@ -396,7 +396,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
                                 (*md).choice -= 1;
                             }
                             let name = &(&(*menu).items)[(*md).choice as usize].name;
-                            if !((name.is_empty() || name.starts_with('-')) && (*md).choice != old) {
+                            if !((name.is_empty() || name.to_bytes().starts_with(b"-")) && (*md).choice != old) {
                                 break;
                             }
                         }
@@ -428,7 +428,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
                                 (*md).choice += 1;
                             }
                             let name = &(&(*menu).items)[(*md).choice as usize].name;
-                            if !((name.is_empty() || name.starts_with('-')) && (*md).choice != old) {
+                            if !((name.is_empty() || name.to_bytes().starts_with(b"-")) && (*md).choice != old) {
                                 break;
                             }
                         }
@@ -443,7 +443,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
                             while i > 0 {
                                 (*md).choice -= 1;
                                 let name = &(&(*menu).items)[(*md).choice as usize].name;
-                                if (*md).choice != 0 && (!name.is_empty() && !name.starts_with('-')) {
+                                if (*md).choice != 0 && (!name.is_empty() && !name.to_bytes().starts_with(b"-")) {
                                     i -= 1;
                                 } else if (*md).choice == 0 {
                                     break;
@@ -453,7 +453,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
                         (*c).flags |= client_flag::REDRAWOVERLAY;
                     }
                     NPAGE => {
-                        let mut name: &str;
+                        let mut name: &CStr;
                         if (*md).choice > count as i32 - 6 {
                             (*md).choice = count as i32 - 1;
                             name = &(&mut (*menu).items)[(*md).choice as usize].name;
@@ -463,7 +463,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
                                 (*md).choice += 1;
                                 name = &(&mut (*menu).items)[(*md).choice as usize].name;
                                 if (*md).choice != count as i32 - 1
-                                    && (!name.is_empty() && !name.starts_with('-'))
+                                    && (!name.is_empty() && !name.to_bytes().starts_with(b"-"))
                                 {
                                     i -= 1;
                                 } else if (*md).choice == count as i32 - 1 {
@@ -474,7 +474,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
                                 }
                             }
                         }
-                        while name.is_empty() || name.starts_with('-') {
+                        while name.is_empty() || name.to_bytes().starts_with(b"-") {
                             (*md).choice -= 1;
                             name = &(&(*menu).items)[(*md).choice as usize].name;
                         }
@@ -483,7 +483,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
                     G | HOME => {
                         (*md).choice = 0;
                         let mut name = &(&(*menu).items)[(*md).choice as usize].name;
-                        while name.is_empty() || name.starts_with('-') {
+                        while name.is_empty() || name.to_bytes().starts_with(b"-") {
                             (*md).choice += 1;
                             name = &(&(*menu).items)[(*md).choice as usize].name;
                         }
@@ -492,7 +492,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
                     G_UPPER | END => {
                         (*md).choice = count as i32 - 1;
                         let mut name = &(&mut (*menu).items)[(*md).choice as usize].name;
-                        while name.is_empty() || name.starts_with('-') {
+                        while name.is_empty() || name.to_bytes().starts_with(b"-") {
                             (*md).choice -= 1;
                             name = &(&mut (*menu).items)[(*md).choice as usize].name;
                         }
@@ -512,7 +512,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
         }
         let item = &mut (&mut (*menu).items)[(*md).choice as usize];
         // TODO previously was is_null check here (but doesn't make sense for rust type), should it now be is_empty?
-        if item.name.starts_with('-') {
+        if item.name.to_bytes().starts_with(b"-") {
             if (*md).flags.intersects(MENU_STAYOPEN) {
                 return 0;
             }
@@ -531,7 +531,7 @@ pub unsafe fn menu_key_cb(c: *mut client, data: *mut c_void, mut event: *mut key
         }
         let state = cmdq_new_state(&raw mut (*md).fs, event, cmdq_state_flags::empty());
 
-        let cmd_str = cstr_to_str(item.command.as_ptr().cast());
+        let cmd_str = cstr_bytes(item.command.as_ptr().cast());
         let status = cmd_parse_and_append(cmd_str, None, c, state, &raw mut error);
         if status == cmd_parse_status::CMD_PARSE_ERROR {
             cmdq_append(c, cmdq_get_error(error).as_ptr());
@@ -586,7 +586,7 @@ pub unsafe fn menu_prepare(
 ) -> *mut menu_data {
     unsafe {
         let mut choice;
-        let mut name: &str;
+        let mut name: &CStr;
 
         let o = (*(*(*(*c).session).curw).window).options;
 
@@ -650,7 +650,7 @@ pub unsafe fn menu_prepare(
                 choice = starting_choice + 1;
                 loop {
                     name = &(&(*menu).items)[choice as usize - 1].name;
-                    if !name.is_empty() && !name.starts_with('-') {
+                    if !name.is_empty() && !name.to_bytes().starts_with(b"-") {
                         (*md).choice = choice - 1;
                         break;
                     }
@@ -666,7 +666,7 @@ pub unsafe fn menu_prepare(
                 choice = starting_choice;
                 loop {
                     name = &(&(*menu).items)[choice as usize].name;
-                    if !name.is_empty() && !name.starts_with('-') {
+                    if !name.is_empty() && !name.to_bytes().starts_with(b"-") {
                         (*md).choice = choice;
                         break;
                     }

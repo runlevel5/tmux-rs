@@ -20,14 +20,14 @@ static WINDOW_CLIENT_DEFAULT_KEY_FORMAT: &str =
     "#{?#{e|<:#{line},10},#{line},#{?#{e|<:#{line},36},M-#{a:#{e|+:97,#{e|-:#{line},10}}},}}";
 
 static WINDOW_CLIENT_MENU_ITEMS: [menu_item; 8] = [
-    menu_item::new("Detach", b'd' as _, null()),
-    menu_item::new("Detach Tagged", b'D' as _, null()),
-    menu_item::new("", KEYC_NONE, null()),
-    menu_item::new("Tag", b't' as _, null()),
-    menu_item::new("Tag All", b'\x14' as _, null()),
-    menu_item::new("Tag None", b'T' as _, null()),
-    menu_item::new("", KEYC_NONE, null()),
-    menu_item::new("Cancel", b'q' as _, null()),
+    menu_item::new(c"Detach", b'd' as _, null()),
+    menu_item::new(c"Detach Tagged", b'D' as _, null()),
+    menu_item::new(c"", KEYC_NONE, null()),
+    menu_item::new(c"Tag", b't' as _, null()),
+    menu_item::new(c"Tag All", b'\x14' as _, null()),
+    menu_item::new(c"Tag None", b'T' as _, null()),
+    menu_item::new(c"", KEYC_NONE, null()),
+    menu_item::new(c"Cancel", b'q' as _, null()),
 ];
 
 pub static WINDOW_CLIENT_MODE: window_mode = window_mode {
@@ -161,7 +161,7 @@ pub unsafe fn window_client_build(
             let c = (*item).c;
 
             if !filter.is_null() {
-                let cp = format_single(null_mut(), cstr_to_str(filter), c, null_mut(), null_mut(), null_mut());
+                let cp = format_single(null_mut(), filter, c, null_mut(), null_mut(), null_mut());
                 if !format_true(cp) {
                     free_(cp);
                     continue;
@@ -171,7 +171,7 @@ pub unsafe fn window_client_build(
 
             let text = format_single(
                 null_mut(),
-                cstr_to_str((*data).format),
+                (*data).format,
                 c,
                 null_mut(),
                 null_mut(),
@@ -182,7 +182,7 @@ pub unsafe fn window_client_build(
                 null_mut(),
                 item.cast(),
                 c as u64,
-                cstr_to_str((*c).name),
+                cstr_bytes((*c).name),
                 text,
                 None,
             );
@@ -419,7 +419,7 @@ pub unsafe fn window_client_key(
                     c,
                     null_mut(),
                     (*data).command,
-                    cstr_to_str_((*(*item.as_ptr()).c).ttyname),
+                    cstr_opt((*(*item.as_ptr()).c).ttyname).map(CStr::to_bytes),
                 );
                 finished = true;
             }

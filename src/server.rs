@@ -574,9 +574,7 @@ macro_rules! server_add_message {
 pub(crate) use server_add_message;
 pub unsafe fn server_add_message_(args: std::fmt::Arguments) {
     unsafe {
-        let mut s = args.to_string();
-        s.push('\0');
-        let s = s.leak().as_mut_ptr().cast();
+        let s = format_cstring(args);
 
         log_debug!("message: {}", _s(s));
 

@@ -65,7 +65,7 @@ pub unsafe fn cmd_find_inside_pane(c: *mut client) -> *mut window_pane {
         if wp.is_null() {
             let envent = environ_find((*c).environ, c!("TMUX_PANE"));
             if !envent.is_null() {
-                wp = window_pane_find_by_id_str(cstr_to_str(transmute_ptr((*envent).value)));
+                wp = window_pane_find_by_id_str(cstr_ident(transmute_ptr((*envent).value)));
             }
         }
         if !wp.is_null() {
@@ -934,6 +934,66 @@ pub unsafe fn cmd_find_from_client(
         }
         // unknown_pane
         cmd_find_from_nothing(fs, flags)
+    }
+}
+
+/// Read a target argument given on the command line.
+///
+/// Targets are matched against names, ids and indexes as text. A target that is not valid
+/// UTF-8 is an error, reported to `item` unless `quiet`: it must never be shortened or
+/// treated as absent, because an absent target means "the current one" and the command
+/// would then act on the wrong session, window or pane.
+pub unsafe fn cmd_find_target_text<'a>(
+    item: *mut cmdq_item,
+    target: *const u8,
+    quiet: bool,
+) -> Result<Option<&'a str>, ()> {
+    unsafe {
+        let Some(target) = cstr_opt(target) else {
+            return Ok(None);
+        };
+        match target.to_str() {
+            Ok(target) => Ok(Some(target)),
+            Err(_) => {
+                if !quiet && !item.is_null() {
+                    cmdq_error!(item, "can't find target: {}", _b(target.to_bytes()));
+                }
+                Err(())
+            }
+        }
+    }
+}
+
+/// [`cmd_find_target`] for a target that comes straight from an argument.
+pub unsafe fn cmd_find_target_ptr(
+    fs: *mut cmd_find_state,
+    item: *mut cmdq_item,
+    target: *const u8,
+    type_: cmd_find_type,
+    flags: cmd_find_flags,
+) -> i32 {
+    unsafe {
+        // as in cmd_find_target: a target that is allowed to fail fails quietly, leaving an
+        // empty state, and the command goes ahead
+        let canfail = flags.intersects(cmd_find_flags::CMD_FIND_CANFAIL);
+        let quiet = canfail || flags.intersects(cmd_find_flags::CMD_FIND_QUIET);
+        match cmd_find_target_text(item, target, quiet) {
+            Ok(target) => cmd_find_target(fs, item, target, type_, flags),
+            Err(()) => {
+                cmd_find_clear_state(fs, flags);
+                if canfail { 0 } else { -1 }
+            }
+        }
+    }
+}
+
+/// [`cmd_find_client`] for a target that comes straight from an argument.
+pub unsafe fn cmd_find_client_ptr(item: *mut cmdq_item, target: *const u8, quiet: i32) -> *mut client {
+    unsafe {
+        match cmd_find_target_text(item, target, quiet != 0) {
+            Ok(target) => cmd_find_client(item, target, quiet),
+            Err(()) => null_mut(),
+        }
     }
 }
 

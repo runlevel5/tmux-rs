@@ -485,7 +485,7 @@ pub unsafe fn screen_redraw_make_pane_status(
             ctx.as_mut_ptr(),
             &raw mut gc,
             width,
-            cstr_to_str(expanded),
+            expanded,
             null_mut(),
             0,
         );

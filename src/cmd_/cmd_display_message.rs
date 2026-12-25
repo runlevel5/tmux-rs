@@ -38,9 +38,9 @@ pub static CMD_DISPLAY_MESSAGE_ENTRY: cmd_entry = cmd_entry {
     source: cmd_entry_flag::zeroed(),
 };
 
-unsafe fn cmd_display_message_each(key: &str, value: &str, item: *mut cmdq_item) {
+unsafe fn cmd_display_message_each(key: &str, value: &[u8], item: *mut cmdq_item) {
     unsafe {
-        cmdq_print!(item, "{}={}", key, value);
+        cmdq_print!(item, "{}={}", key, _b(value));
     }
 }
 

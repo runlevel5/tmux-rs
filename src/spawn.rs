@@ -202,13 +202,10 @@ pub unsafe fn spawn_window(sc: *mut spawn_context, cause: *mut *mut u8) -> *mut 
         if !(*sc).flags.intersects(SPAWN_RESPAWN) {
             free_((*w).name);
             if !(*sc).name.is_null() {
-                (*w).name = format_single(item, cstr_to_str((*sc).name), c, s, null_mut(), null_mut());
+                (*w).name = format_single(item, (*sc).name, c, s, null_mut(), null_mut());
                 options_set_number((*w).options, "automatic-rename", 0);
             } else {
-                (*w).name = CString::new(default_window_name(w))
-                    .unwrap()
-                    .into_raw()
-                    .cast();
+                (*w).name = cstring_from_bytes(default_window_name(w)).into_raw().cast();
             }
         }
 
@@ -256,7 +253,7 @@ pub unsafe fn spawn_pane(sc: *mut spawn_context, cause: *mut *mut u8) -> *mut wi
             spawn_log("spawn_pane", sc);
 
             if !(*sc).cwd.is_null() {
-                cwd = format_single(item, cstr_to_str((*sc).cwd), c, (*target).s, null_mut(), null_mut());
+                cwd = format_single(item, (*sc).cwd, c, (*target).s, null_mut(), null_mut());
                 if *cwd != b'/' {
                     new_cwd =
                         format_nul!("{}/{}", _s(server_client_get_cwd(c, (*target).s)), _s(cwd));
@@ -396,7 +393,7 @@ pub unsafe fn spawn_pane(sc: *mut spawn_context, cause: *mut *mut u8) -> *mut wi
             log_debug!("spawn_pane: shell={}", _s((*new_wp).shell));
             if (*new_wp).argc != 0 {
                 let cp = cmd_stringify_argv((*new_wp).argc, (*new_wp).argv);
-                log_debug!("spawn_pane: cmd={}", cp);
+                log_debug!("spawn_pane: cmd={}", _b(&cp));
             }
             log_debug!("spawn_pane: cwd={}", _s((*new_wp).cwd));
             cmd_log_argv!((*new_wp).argc, (*new_wp).argv, "spawn_pan");
@@ -462,7 +459,7 @@ pub unsafe fn spawn_pane(sc: *mut spawn_context, cause: *mut *mut u8) -> *mut wi
 
             // Child process. Change to the working directory or home if that
             // fails.
-            if std::env::set_current_dir(cstr_to_str((*new_wp).cwd)).is_ok() {
+            if std::env::set_current_dir(cstr_path((*new_wp).cwd)).is_ok() {
                 environ_set!(
                     child,
                     c!("PWD"),
@@ -471,14 +468,14 @@ pub unsafe fn spawn_pane(sc: *mut spawn_context, cause: *mut *mut u8) -> *mut wi
                     _s((*new_wp).cwd)
                 );
             } else if let Some(tmp) = find_home()
-                && std::env::set_current_dir(tmp.to_str().expect("TODO")).is_ok()
+                && std::env::set_current_dir(path_from_bytes(tmp.to_bytes())).is_ok()
             {
                 environ_set!(
                     child,
                     c!("PWD"),
                     environ_flags::empty(),
                     "{}",
-                    tmp.to_str().unwrap()
+                    _b(tmp.to_bytes())
                 );
             } else if std::env::set_current_dir(Path::new("/")).is_ok() {
                 environ_set!(child, c!("PWD"), environ_flags::empty(), "/");

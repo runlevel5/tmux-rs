@@ -376,8 +376,8 @@ pub unsafe fn screen_write_strlen_(args: std::fmt::Arguments) -> usize {
 
         let mut size = 0;
 
-        let mut msg = args.to_string();
-        msg.push('\0');
+        let mut msg = format_bytes(args);
+        msg.push(b'\0');
         let mut ptr: *mut u8 = msg.as_mut_ptr();
 
         while *ptr != b'\0' {
@@ -438,8 +438,8 @@ pub unsafe fn screen_write_text_(
         let mut gc: grid_cell = zeroed();
         memcpy__(&raw mut gc, gcp);
 
-        let mut tmp = args.to_string();
-        tmp.push('\0');
+        let mut tmp = format_bytes(args);
+        tmp.push(b'\0');
         let tmp = tmp.as_mut_ptr().cast();
         let text = utf8_fromcstr(tmp);
 
@@ -553,8 +553,8 @@ pub(crate) unsafe fn screen_write_vnputs_(
         let mut size: usize = 0;
 
         memcpy__(&raw mut gc, gcp);
-        let mut msg = args.to_string();
-        msg.push('\0');
+        let mut msg = format_bytes(args);
+        msg.push(b'\0');
 
         let mut ptr: *mut u8 = msg.as_mut_ptr();
         while *ptr != b'\0' {
@@ -781,7 +781,7 @@ pub unsafe fn screen_write_menu(
         );
 
         for (i, item) in (*menu).items.iter_mut().enumerate() {
-            let name: &str = &item.name;
+            let name: &CStr = &item.name;
             // TODO double check this name.is_empty() was previously name.is_null()
             if name.is_empty() {
                 screen_write_cursormove(ctx, cx as i32, (cy + 1 + i as u32) as i32, 0);
@@ -789,7 +789,7 @@ pub unsafe fn screen_write_menu(
                 continue;
             }
 
-            if choice >= 0 && i as u32 == choice as u32 && !name.starts_with('-') {
+            if choice >= 0 && i as u32 == choice as u32 && !name.to_bytes().starts_with(b"-") {
                 gc = choice_gc;
             }
 
@@ -799,14 +799,14 @@ pub unsafe fn screen_write_menu(
             }
 
             screen_write_cursormove(ctx, cx as i32 + 2, (cy + 1 + i as u32) as i32, 0);
-            if let Some(stripped) = name.strip_prefix('-') {
+            if name.to_bytes().starts_with(b"-") {
                 default_gc.attr |= grid_attr::GRID_ATTR_DIM;
-                format_draw(ctx, gc, width, stripped, null_mut(), 0);
+                format_draw(ctx, gc, width, name.as_ptr().cast::<u8>().add(1), null_mut(), 0);
                 default_gc.attr &= !grid_attr::GRID_ATTR_DIM;
                 continue;
             }
 
-            format_draw(ctx, gc, width, name, null_mut(), 0);
+            format_draw(ctx, gc, width, name.as_ptr().cast(), null_mut(), 0);
             gc = &raw mut default_gc;
         }
 
@@ -821,7 +821,7 @@ pub unsafe fn screen_write_box(
     ny: u32,
     lines: box_lines,
     gcp: *const grid_cell,
-    title: Option<&str>,
+    title: Option<&CStr>,
 ) {
     unsafe {
         let s = (*ctx).s;
@@ -874,7 +874,7 @@ pub unsafe fn screen_write_box(
         if let Some(title) = title {
             gc.attr &= !grid_attr::GRID_ATTR_CHARSET;
             screen_write_cursormove(ctx, (cx + 2) as i32, cy as i32, 0);
-            format_draw(ctx, &raw const gc, nx - 4, title, null_mut(), 0);
+            format_draw(ctx, &raw const gc, nx - 4, title.as_ptr().cast(), null_mut(), 0);
         }
 
         screen_write_set_cursor(ctx, cx as i32, cy as i32);

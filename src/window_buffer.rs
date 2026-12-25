@@ -29,17 +29,17 @@ const WINDOW_BUFFER_DEFAULT_KEY_FORMAT: &str = concat!(
 );
 
 static WINDOW_BUFFER_MENU_ITEMS: [menu_item; 11] = [
-    menu_item::new("Paste", 'p' as u64, null_mut()),
-    menu_item::new("Paste Tagged", 'P' as u64, null_mut()),
-    menu_item::new("", KEYC_NONE, null_mut()),
-    menu_item::new("Tag", 't' as u64, null_mut()),
-    menu_item::new("Tag All", '\x14' as u64, null_mut()),
-    menu_item::new("Tag None", 'T' as u64, null_mut()),
-    menu_item::new("", KEYC_NONE, null_mut()),
-    menu_item::new("Delete", 'd' as u64, null_mut()),
-    menu_item::new("Delete Tagged", 'D' as u64, null_mut()),
-    menu_item::new("", KEYC_NONE, null_mut()),
-    menu_item::new("Cancel", 'q' as u64, null_mut()),
+    menu_item::new(c"Paste", 'p' as u64, null_mut()),
+    menu_item::new(c"Paste Tagged", 'P' as u64, null_mut()),
+    menu_item::new(c"", KEYC_NONE, null_mut()),
+    menu_item::new(c"Tag", 't' as u64, null_mut()),
+    menu_item::new(c"Tag All", '\x14' as u64, null_mut()),
+    menu_item::new(c"Tag None", 'T' as u64, null_mut()),
+    menu_item::new(c"", KEYC_NONE, null_mut()),
+    menu_item::new(c"Delete", 'd' as u64, null_mut()),
+    menu_item::new(c"Delete Tagged", 'D' as u64, null_mut()),
+    menu_item::new(c"", KEYC_NONE, null_mut()),
+    menu_item::new(c"Cancel", 'q' as u64, null_mut()),
 ];
 
 pub static WINDOW_BUFFER_MODE: window_mode = window_mode {
@@ -206,7 +206,7 @@ pub unsafe fn window_buffer_build(
                 null_mut(),
                 item.cast(),
                 (*item).order as u64,
-                &(*item).name,
+                (*item).name.as_bytes(),
                 text,
                 None,
             );
@@ -281,7 +281,7 @@ pub unsafe fn window_buffer_search(
         let Some(pb) = NonNull::new(paste_get_name(Some(&(*item.as_ptr()).name))) else {
             return false;
         };
-        if (*item.as_ptr()).name.contains(cstr_to_str(ss)) {
+        if bytes_contains((*item.as_ptr()).name.as_bytes(), cstr_bytes(ss)) {
             return true;
         }
         let mut bufsize = 0;
@@ -474,7 +474,7 @@ pub unsafe fn window_buffer_do_paste(
                 c,
                 null_mut(),
                 (*data.as_ptr()).command,
-                Some(&(*item.as_ptr()).name),
+                Some((*item.as_ptr()).name.as_bytes()),
             );
         }
     }

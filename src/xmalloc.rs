@@ -154,9 +154,7 @@ macro_rules! format_nul {
 }
 pub(crate) use format_nul;
 pub(crate) fn format_nul_(args: std::fmt::Arguments) -> *mut u8 {
-    let mut s = args.to_string();
-    s.push('\0');
-    s.leak().as_mut_ptr()
+    crate::format_cstring(args)
 }
 
 macro_rules! xsnprintf_ {
