@@ -808,12 +808,10 @@ pub unsafe fn format_cb_window_layout(ft: *mut format_tree) -> format_table_type
 
         if !(*w).saved_layout_root.is_null() {
             return layout_dump((*w).saved_layout_root)
-                .map(Into::into)
-                .unwrap_or_default();
+                .map_or_default(Into::into);
         }
         layout_dump((*w).layout_root)
-            .map(Into::into)
-            .unwrap_or_default()
+            .map_or_default(Into::into)
     }
 }
 
@@ -827,8 +825,7 @@ pub unsafe fn format_cb_window_visible_layout(ft: *mut format_tree) -> format_ta
         }
 
         layout_dump((*w).layout_root)
-            .map(Into::into)
-            .unwrap_or_default()
+            .map_or_default(Into::into)
     }
 }
 
@@ -1235,8 +1232,7 @@ pub unsafe fn format_cb_mouse_hyperlink(ft: *mut format_tree) -> format_table_ty
         }
         let gd = (*wp.as_ptr()).base.grid;
         format_grid_hyperlink(gd, x, (*gd).hsize + y, (*wp.as_ptr()).screen)
-            .map(Into::into)
-            .unwrap_or_default()
+            .map_or_default(Into::into)
     }
 }
 
@@ -1298,17 +1294,13 @@ pub unsafe fn format_cb_mouse_status_range(ft: *mut format_tree) -> format_table
             return format_table_type::None;
         }
 
-        let x;
-        let y;
-        if (*ft).m.statusat == 0 && (*ft).m.y < (*ft).m.statuslines {
-            x = (*ft).m.x;
-            y = (*ft).m.y;
+        let (x, y) = if (*ft).m.statusat == 0 && (*ft).m.y < (*ft).m.statuslines {
+            ((*ft).m.x, (*ft).m.y)
         } else if (*ft).m.statusat > 0 && (*ft).m.y >= (*ft).m.statusat as u32 {
-            x = (*ft).m.x;
-            y = (*ft).m.y - (*ft).m.statusat as u32;
+            ((*ft).m.x, (*ft).m.y - (*ft).m.statusat as u32)
         } else {
             return format_table_type::None;
-        }
+        };
 
         let sr = status_get_range((*ft).c, x, y);
         if sr.is_null() {
@@ -3748,7 +3740,7 @@ pub unsafe fn format_build_modifiers(
         let mut end: *const u8;
         let mut list: *mut format_modifier = null_mut();
 
-        let mut last: [u8; 4] = [b'X', b';', b':', b'\0'];
+        let mut last: [u8; 4] = *b"X;:\0";
         let last: *mut u8 = last.as_mut_ptr();
 
         // char c, last[] = "X;:", **argv, *value;
@@ -4200,30 +4192,29 @@ pub unsafe fn format_replace_expression(
                 LessThanEqual,
             }
 
-            let operator;
 
-            if streq_(*(*mexp).argv, "+") {
-                operator = Operator::Add;
+            let operator = if streq_(*(*mexp).argv, "+") {
+                Operator::Add
             } else if streq_(*(*mexp).argv, "-") {
-                operator = Operator::Subtract;
+                Operator::Subtract
             } else if streq_(*(*mexp).argv, "*") {
-                operator = Operator::Multiply;
+                Operator::Multiply
             } else if streq_(*(*mexp).argv, "/") {
-                operator = Operator::Divide;
+                Operator::Divide
             } else if streq_(*(*mexp).argv, "%") || streq_(*(*mexp).argv, "m") {
-                operator = Operator::Modulus;
+                Operator::Modulus
             } else if streq_(*(*mexp).argv, "==") {
-                operator = Operator::Equal;
+                Operator::Equal
             } else if streq_(*(*mexp).argv, "!=") {
-                operator = Operator::NotEqual;
+                Operator::NotEqual
             } else if streq_(*(*mexp).argv, ">") {
-                operator = Operator::GreaterThan;
+                Operator::GreaterThan
             } else if streq_(*(*mexp).argv, "<") {
-                operator = Operator::LessThan;
+                Operator::LessThan
             } else if streq_(*(*mexp).argv, ">=") {
-                operator = Operator::GreaterThanEqual;
+                Operator::GreaterThanEqual
             } else if streq_(*(*mexp).argv, "<=") {
-                operator = Operator::LessThanEqual;
+                Operator::LessThanEqual
             } else {
                 format_log1!(
                     es,
@@ -4232,7 +4223,7 @@ pub unsafe fn format_replace_expression(
                     _s(*(*mexp).argv),
                 );
                 break 'fail;
-            }
+            };
 
             // The second argument may be flags.
             if argc >= 2 && !strchr(*(*mexp).argv.add(1), b'f' as i32).is_null() {

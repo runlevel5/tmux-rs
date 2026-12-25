@@ -749,11 +749,13 @@ pub unsafe fn session_renumber_windows(s: *mut session) {
         rb_init(&raw mut (*s).windows);
 
         // Start renumbering from the base-index if it's set.
-        let mut new_idx = options_get_number_((*s).options, "base-index") as i32;
+        let base_idx = options_get_number_((*s).options, "base-index") as i32;
         let mut new_curw_idx = 0;
 
         // Go through the winlinks and assign new indexes.
-        for wl in rb_foreach(old_wins.as_mut_ptr()).map(std::ptr::NonNull::as_ptr) {
+        // the window iterator goes first so the counter is not stepped once more
+        // after the last window (base-index may be as large as i32::MAX)
+        for (wl, new_idx) in rb_foreach(old_wins.as_mut_ptr()).map(std::ptr::NonNull::as_ptr).zip(base_idx..) {
             let wl_new = winlink_add(&raw mut (*s).windows, new_idx);
             (*wl_new).session = s;
             winlink_set_window(wl_new, (*wl).window);
@@ -765,8 +767,6 @@ pub unsafe fn session_renumber_windows(s: *mut session) {
             if wl == (*s).curw {
                 new_curw_idx = (*wl_new).idx;
             }
-
-            new_idx += 1;
         }
 
         // Fix the stack of last windows now.

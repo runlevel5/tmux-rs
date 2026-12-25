@@ -625,13 +625,11 @@ pub unsafe fn screen_write_fast_copy(
             return;
         }
 
-        let mut cy = (*s).cy;
-        for yy in py..(py + ny) {
+        for (cy, yy) in ((*s).cy..).zip(py..(py + ny)) {
             if yy >= (*gd).hsize + (*gd).sy {
                 break;
             }
-            let mut cx = (*s).cx;
-            for xx in px..(px + nx) {
+            for (cx, xx) in ((*s).cx..).zip(px..(px + nx)) {
                 if xx >= (*grid_get_line(gd, yy)).cellsize {
                     break;
                 }
@@ -640,9 +638,7 @@ pub unsafe fn screen_write_fast_copy(
                     break;
                 }
                 grid_view_set_cell((*(*ctx).s).grid, cx, cy, &gc);
-                cx += 1;
             }
-            cy += 1;
         }
     }
 }
