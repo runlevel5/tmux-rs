@@ -5322,8 +5322,9 @@ pub unsafe fn window_copy_get_selection(wme: *mut window_mode_entry, len: *mut u
         let restsx;
 
         if (*data).screen.sel.is_null() && (*data).lineflag == line_sel::LINE_SEL_NONE {
+            // a C string: strlen is taken below and the buffer is later freed
             buf = window_copy_match_at_cursor(data)
-                .map_or_default(|s| String::leak(s).as_mut_ptr());
+                .map_or_default(|s| cstring_from_bytes(s.into_bytes()).into_raw().cast());
             if !buf.is_null() {
                 *len = strlen(buf);
             } else {

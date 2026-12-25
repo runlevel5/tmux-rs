@@ -329,7 +329,7 @@ pub fn find_cwd() -> Option<PathBuf> {
         return Some(cwd);
     };
 
-    if resolved1 == resolved2 {
+    if resolved1 != resolved2 {
         return Some(cwd);
     }
 
@@ -487,13 +487,16 @@ pub unsafe fn tmux_main(mut argc: i32, mut argv: *mut *mut u8, _env: *mut *mut u
         // UTF-8, it is a safe assumption that either they are using a UTF-8
         // terminal, or if not they know that output from UTF-8-capable
         // programs may be wrong.
-        if std::env::var("TMUX").is_ok() {
+        if std::env::var_os("TMUX").is_some() {
             flags |= client_flag::UTF8;
         } else {
-            let s = std::env::var("LC_ALL")
-                .or_else(|_| std::env::var("LC_CTYPE"))
-                .or_else(|_| std::env::var("LANG"))
+            // only searched for an ASCII substring, so a lossy view is enough
+            let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+            let s = set("LC_ALL")
+                .or_else(|| set("LC_CTYPE"))
+                .or_else(|| set("LANG"))
                 .unwrap_or_default()
+                .to_string_lossy()
                 .to_ascii_lowercase();
 
             if s.contains("utf-8") || s.contains("utf8") {
