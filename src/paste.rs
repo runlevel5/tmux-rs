@@ -61,7 +61,8 @@ fn paste_cmp_times(a: *const paste_buffer, b: *const paste_buffer) -> cmp::Order
         let x = (*a).order;
         let y = (*b).order;
 
-        u32::cmp(&x, &y)
+        // newest first, as in C: the top of this tree is the most recent buffer
+        u32::cmp(&y, &x)
     }
 }
 
@@ -364,5 +365,25 @@ pub unsafe fn paste_make_sample(pb: *mut paste_buffer) -> String {
             buf.extend(b"...");
         }
         string_from_utf8_lossy(buf)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_paste_cmp_times_newest_first() {
+        unsafe {
+            // only `order` is read, so only `order` is initialised
+            let mut older = MaybeUninit::<paste_buffer>::uninit();
+            let mut newer = MaybeUninit::<paste_buffer>::uninit();
+            (&raw mut (*older.as_mut_ptr()).order).write(1);
+            (&raw mut (*newer.as_mut_ptr()).order).write(2);
+            let (older, newer) = (older.as_ptr(), newer.as_ptr());
+            assert_eq!(paste_cmp_times(newer, older), cmp::Ordering::Less);
+            assert_eq!(paste_cmp_times(older, newer), cmp::Ordering::Greater);
+            assert_eq!(paste_cmp_times(older, older), cmp::Ordering::Equal);
+        }
     }
 }
