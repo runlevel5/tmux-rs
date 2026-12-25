@@ -109,7 +109,8 @@ unsafe fn window_customize_get_tag(
             let offset = oe.offset_from_unsigned(
                 NonNull::new((&raw const OPTIONS_TABLE) as *mut options_table_entry).unwrap(),
             ) as u64;
-            (2u64 << 62) | (offset << 32) | ((idx as u64 + 1) << 1) | 1
+            // idx is -1 for an option that is not an array item, so add before widening
+            (2u64 << 62) | (offset << 32) | (((idx + 1) as u64) << 1) | 1
         } else {
             o.addr() as u64
         }
@@ -1479,7 +1480,7 @@ pub unsafe fn window_customize_unset_option(
         if o.is_null() {
             return;
         }
-        if (*item).idx != -1 && item.cast() == mode_tree_get_current((*data).data).as_ptr() {
+        if (*item).idx != -1 && item.cast() == mode_tree_get_current_ptr((*data).data) {
             mode_tree_up((*data).data, 0);
         }
         _ = options_remove_or_default(o, (*item).idx);
@@ -1674,7 +1675,7 @@ pub unsafe fn window_customize_unset_key(
             return;
         }
 
-        if item == mode_tree_get_current((*data).data).as_ptr().cast() {
+        if item == mode_tree_get_current_ptr((*data).data).cast() {
             mode_tree_collapse_current((*data).data);
             mode_tree_up((*data).data, 0);
         }
@@ -1698,7 +1699,7 @@ pub unsafe fn window_customize_reset_key(
         if !dd.is_null() && (*bd).cmdlist == (*dd).cmdlist {
             return;
         }
-        if dd.is_null() && item == mode_tree_get_current((*data).data).as_ptr().cast() {
+        if dd.is_null() && item == mode_tree_get_current_ptr((*data).data).cast() {
             mode_tree_collapse_current((*data).data);
             mode_tree_up((*data).data, 0);
         }
@@ -1758,7 +1759,7 @@ pub unsafe fn window_customize_change_current_callback(
         }
 
         let item: *mut window_customize_itemdata =
-            mode_tree_get_current((*data).data).as_ptr().cast();
+            mode_tree_get_current_ptr((*data).data).cast();
         match (*data).change {
             window_customize_change::WINDOW_CUSTOMIZE_UNSET => {
                 if (*item).scope == window_customize_scope::WINDOW_CUSTOMIZE_KEY {
@@ -1828,15 +1829,16 @@ pub unsafe fn window_customize_key(
     unsafe {
         let wp: *mut window_pane = (*wme.as_ptr()).wp;
         let data: *mut window_customize_modedata = (*wme.as_ptr()).data.cast();
+        // null when the cursor is on a heading line
         let mut item: *mut window_customize_itemdata =
-            mode_tree_get_current((*data).data).cast().as_ptr();
+            mode_tree_get_current_ptr((*data).data).cast();
         let prompt: *mut u8;
         let finished: i32 = mode_tree_key((*data).data, c, &raw mut key, m, null_mut(), null_mut());
 
-        let new_item: NonNull<window_customize_itemdata> =
-            mode_tree_get_current((*data).data).cast();
-        if item != new_item.as_ptr() {
-            item = new_item.as_ptr();
+        let new_item: *mut window_customize_itemdata =
+            mode_tree_get_current_ptr((*data).data).cast();
+        if item != new_item {
+            item = new_item;
         }
 
         match key as u8 {

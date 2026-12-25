@@ -286,9 +286,17 @@ pub unsafe fn mode_tree_down(mtd: *mut mode_tree_data, wrap: i32) -> bool {
     }
 }
 
+/// The current item's data, which must not be null.
+///
+/// Only for modes where every line carries data. Customize mode has heading lines without
+/// any, and must use [`mode_tree_get_current_ptr`].
 pub unsafe fn mode_tree_get_current(mtd: *mut mode_tree_data) -> NonNull<c_void> {
-    NonNull::new(unsafe { (*(&mut (*mtd).line_list)[(*mtd).current as usize].item).itemdata })
-        .unwrap()
+    NonNull::new(unsafe { mode_tree_get_current_ptr(mtd) }).expect("current mode tree line has no item data")
+}
+
+/// The current item's data, or null for a line that has none (as in C).
+pub unsafe fn mode_tree_get_current_ptr(mtd: *mut mode_tree_data) -> *mut c_void {
+    unsafe { (*(&mut (*mtd).line_list)[(*mtd).current as usize].item).itemdata }
 }
 
 pub unsafe fn mode_tree_get_current_name(mtd: *mut mode_tree_data) -> *const u8 {
