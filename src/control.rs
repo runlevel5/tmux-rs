@@ -639,7 +639,8 @@ pub unsafe fn control_append_data(
             if *new_data.add(i) < b' ' || *new_data.add(i) == b'\\' {
                 evbuffer_add_printf!(message, "\\{:03o}", *new_data.add(i) as i32);
             } else {
-                evbuffer_add_printf!(message, "{}", *new_data.add(i) as char);
+                // the byte itself: formatting it as a char would re-encode 0x80..=0xff
+                evbuffer_add(message, new_data.add(i).cast(), 1);
             }
         }
         window_pane_update_used_data(wp, &raw mut (*cp).offset, size);
