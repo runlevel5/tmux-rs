@@ -967,15 +967,34 @@ pub fn random_seed() -> u64 {
     RandomState::new().build_hasher().finish()
 }
 
-fn create_temp_file() -> std::path::PathBuf {
+/// Create a new, empty temporary file that only the user can read, like `mkstemp`.
+///
+/// The file is opened with `O_EXCL`, so an existing file or a symbolic link planted under the
+/// same name is never written through; another name is tried instead.
+fn create_temp_file() -> std::io::Result<(std::path::PathBuf, std::fs::File)> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
     let mut seed = random_seed();
-    let mut filename = String::from("tmux.");
-    for _ in 0..8 {
-        let ch = (b'a' + (seed % 26) as u8) as char;
-        filename.push(ch);
-        seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+    for _ in 0..100 {
+        let mut filename = String::from("tmux.");
+        for _ in 0..8 {
+            let ch = (b'a' + (seed % 26) as u8) as char;
+            filename.push(ch);
+            seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+        }
+        let path = std::env::temp_dir().join(filename);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => seed = random_seed(),
+            Err(err) => return Err(err),
+        }
     }
-    std::env::temp_dir().join(filename)
+    Err(std::io::ErrorKind::AlreadyExists.into())
 }
 
 pub unsafe fn popup_editor(
@@ -990,10 +1009,14 @@ pub unsafe fn popup_editor(
             return -1;
         }
 
-        let path = create_temp_file();
-        if std::fs::write(&path, buf).is_err() {
+        let Ok((path, mut file)) = create_temp_file() else {
+            return -1;
+        };
+        if std::io::Write::write_all(&mut file, buf).is_err() {
+            _ = std::fs::remove_file(&path);
             return -1;
         }
+        drop(file);
 
         let pe = xcalloc1::<popup_editor>();
         pe.path = format_nul!("{}", _b(path_bytes(&path)));
@@ -1034,5 +1057,33 @@ pub unsafe fn popup_editor(
         }
         free_(cmd);
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::create_temp_file;
+
+    #[test]
+    fn test_create_temp_file_is_new_and_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (first, _f1) = create_temp_file().unwrap();
+        let (second, _f2) = create_temp_file().unwrap();
+        assert_ne!(first, second);
+        for path in [&first, &second] {
+            let meta = std::fs::metadata(path).unwrap();
+            assert_eq!(meta.len(), 0);
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+            // the name is taken: creating it exclusively again must fail
+            assert!(
+                std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)
+                    .is_err()
+            );
+            std::fs::remove_file(path).unwrap();
+        }
     }
 }

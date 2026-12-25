@@ -320,7 +320,7 @@ unsafe fn cmd_list_keys_exec(self_: *mut cmd, item: *mut cmdq_item) -> cmd_retva
                     strlcat(tmp.as_ptr(), cp, tmpsize);
                     free_(cp);
 
-                    if args_has(args, '1') && tc.is_null() {
+                    if args_has(args, '1') && !tc.is_null() {
                         status_message_set!(tc, -1, 1, false, "bind-key {}", _s(tmp.as_ptr()));
                     } else {
                         cmdq_print!(item, "bind-key {}", _s(tmp.as_ptr()));

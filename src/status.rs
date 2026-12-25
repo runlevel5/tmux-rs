@@ -2053,7 +2053,7 @@ unsafe fn status_prompt_complete_list_menu(
             flag,
         })) as *mut status_prompt_menu;
 
-        let mut height = (*c).tty.sy - lines - 2;
+        let mut height = (*c).tty.sy.wrapping_sub(lines).wrapping_sub(2);
         if height > 10 {
             height = 10;
         }
@@ -2074,7 +2074,7 @@ unsafe fn status_prompt_complete_list_menu(
         let py = if options_get_number_((*(*c).session).options, "status-position") == 0 {
             lines
         } else {
-            (*c).tty.sy - 3 - height
+            (*c).tty.sy.wrapping_sub(3).wrapping_sub(height)
         };
         offset += utf8_cstrwidth((*c).prompt_string);
         if offset > 2 {
@@ -2128,7 +2128,7 @@ unsafe fn status_prompt_complete_window_menu(
             return None;
         }
 
-        let mut height = (*c).tty.sy - lines - 2;
+        let mut height = (*c).tty.sy.wrapping_sub(lines).wrapping_sub(2);
         if height > 10 {
             height = 10;
         }
@@ -2196,7 +2196,7 @@ unsafe fn status_prompt_complete_window_menu(
         let py = if options_get_number_((*(*c).session).options, "status-position") == 0 {
             lines
         } else {
-            (*c).tty.sy - 3 - height
+            (*c).tty.sy.wrapping_sub(3).wrapping_sub(height)
         };
         offset += utf8_cstrwidth((*c).prompt_string);
         if offset > 2 {

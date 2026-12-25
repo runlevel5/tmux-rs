@@ -209,10 +209,15 @@ pub(crate) unsafe fn xsnprintf__(
 
     let mut adapter = WriteAdapter::new(out, len);
     // format to bytes first: io::Write::write_fmt would only ever see str
-    adapter.write_all(&crate::format_bytes(args))?;
+    let fits = adapter.write_all(&crate::format_bytes(args)).is_ok();
     // like C snprintf, the length returned does not count the terminating NUL
     let length = adapter.written;
-    if adapter.write(&[0])? == 0 {
+    if !fits || adapter.write(&[0])? == 0 {
+        // Too long. C tmux aborts here; callers that ignore the error must at least never
+        // be left with an unterminated buffer.
+        if len > 0 {
+            unsafe { *out.add(len - 1) = b'\0' };
+        }
         return Err(std::io::ErrorKind::WriteZero.into());
     }
 
@@ -233,8 +238,13 @@ mod tests {
             let m = xsnprintf_!(buf.as_mut_ptr().add(n), buf.len() - n, ",{}", "x").unwrap();
             assert_eq!(&buf[..n + m + 1], b"ab-12,x\0");
 
-            // no room for the NUL is an error, not a silent truncation
-            assert!(xsnprintf_!(buf.as_mut_ptr(), 3, "{}", "abc").is_err());
+            // no room for the NUL is an error, and the buffer is still terminated
+            let mut small = [0xffu8; 3];
+            assert!(xsnprintf_!(small.as_mut_ptr(), small.len(), "{}", "abc").is_err());
+            assert_eq!(small[2], b'\0');
+            let mut small = [0xffu8; 3];
+            assert!(xsnprintf_!(small.as_mut_ptr(), small.len(), "{}", "abcdef").is_err());
+            assert_eq!(small[2], b'\0');
         }
     }
 }
